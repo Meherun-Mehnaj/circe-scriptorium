@@ -4,9 +4,7 @@
 
 Circe is a VS Code extension for people who read a lot of papers. Highlight in any color you like, cover pages in rainbows, butterflies and sticky notes, keep a notebook beside the PDF, and see how all your papers connect.
 
-[![Watch the Circe demo: a page with star, cloud, cat and heart sticky notes, and a play button](docs/demo.png)](https://github.com/Meherun-Mehnaj/circe-scriptorium/raw/main/demo/circe-demo-small.mp4)
-
-**[Watch the demo](https://github.com/Meherun-Mehnaj/circe-scriptorium/raw/main/demo/circe-demo-small.mp4)** (2 and a half minutes, downloads as a 9 MB video): drawing, sticky notes, the notebook and the whole Research Library.
+![Circe in action: highlighting in rainbow colors, butterfly tape, and star, cloud, cat and heart sticky notes](docs/demo-pretty.gif)
 
 ![A paper with rainbow highlights, themed tape and sticky notes, and the notebook beside it](docs/editor.png)
 
@@ -32,6 +30,8 @@ I'll keep updating it and adding more. If there's something you wish it did, [te
 - Screenshots of any part of a page, joined into one image if you like
 - Math in your notes: write `$x^2$` and it is shown as a formula
 
+![Sending a sentence to the notebook, writing with math, and saving an equation as a card](docs/demo-notes.gif)
+
 **Do research**
 - Cards for equations, figures, methods, terms, questions and experiment ideas
 - Citations in a passage linked to their entry in the reference list
@@ -40,6 +40,8 @@ I'll keep updating it and adding more. If there's something you wish it did, [te
 - Papers that connect themselves: Circe finds who cites whom, and shows the exact sentences where and how
 - Gaps: which paper says what an earlier one couldn't do, and how it solves that
 - A Research Library across all your papers: a relationship map, searchable collections with a glossary, and side-by-side comparison
+
+![The Research Library connecting papers, showing where they cite each other, finding gaps and comparing notes](docs/demo-research.gif)
 
 ![The relationship map, with papers connected by labelled arrows](docs/map.png)
 
