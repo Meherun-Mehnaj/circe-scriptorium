@@ -1,7 +1,6 @@
 # Circe
 
 **Read, draw on and think through PDFs, right inside VS Code.**
-By Meherun Mehnaj
 
 Circe is a VS Code extension for people who read a lot of papers. Highlight in any color you like, cover pages in rainbows, butterflies and sticky notes, keep a notebook beside the PDF, and see how all your papers connect.
 
