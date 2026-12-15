@@ -1,5 +1,10 @@
 # What's new
 
+## 1.2.1
+
+- Put the toolbar away with the small arrow under it, or press `U`. Click the arrow again to bring it back.
+- The fit button switches between fitting the width and showing the whole page. Before, it did nothing when the width already fitted.
+
 ## 1.2.0
 
 **For research**

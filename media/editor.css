@@ -36,7 +36,7 @@ output { font-variant-numeric: tabular-nums; display: inline-block; }
 /* Toolbar */
 #toolbar {
   position: relative; z-index: 3; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
-  padding: 6px 12px 9px; background: var(--vscode-sideBar-background, #252526);
+  padding: 6px 12px 18px; background: var(--vscode-sideBar-background, #252526);
 }
 #toolbar::after { content: ''; position: absolute; inset: auto 0 0; height: 3px; background: var(--rainbow); }
 .group { display: flex; align-items: center; gap: 4px; }
@@ -66,6 +66,19 @@ output { font-variant-numeric: tabular-nums; display: inline-block; }
   background: conic-gradient(#ff5c5c, #ffe14d, #5fd35f, #4da3ff, #a66bff, #ff6bd6, #ff5c5c);
 }
 #current i { overflow: hidden; display: block; width: 100%; height: 100%; border-radius: 4px; }
+
+/* The handle that puts the toolbar away. Folded, only the handle and the rainbow are left. */
+#toolbar #barToggle {
+  position: absolute; bottom: 3px; left: 50%; transform: translateX(-50%); width: 64px; height: 13px; padding: 0;
+  display: grid; place-items: center; border-radius: 6px 6px 0 0; background: var(--hover);
+}
+#toolbar #barToggle:hover { background: var(--accent); }
+#toolbar #barToggle svg { width: 18px; height: 13px; stroke-width: 2.6; }
+#toolbar.folded { padding: 0; height: 17px; }
+#toolbar.folded .group { display: none; }
+#toolbar.folded #barToggle { width: 100%; border-radius: 0; }
+#toolbar.folded #barToggle svg { transform: rotate(180deg); }
+#fit[data-next=page] svg:first-child, #fit:not([data-next=page]) svg:last-child { display: none; }
 
 /* Palette and themes */
 #palette { display: flex; flex-wrap: wrap; gap: 18px; }

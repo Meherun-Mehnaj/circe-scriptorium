@@ -74,6 +74,7 @@ const prefs = {
   mine: [],
   draft: [],
   cycle: 0,
+  folded: false, // the toolbar is put away
   comments: false, // comments stay out of sight until asked for
 };
 let mixed = '#ff6bd6'; // the color in the mixer
@@ -1977,11 +1978,22 @@ function toggle(popup, button, prepare) {
   if (!open) return;
   prepare?.();
   popup.hidden = false;
-  const r = button.getBoundingClientRect();
+  const r = (button.offsetParent ? button : $('barToggle')).getBoundingClientRect(); // opened with a key while the toolbar is away
   popup.style.top = `${r.bottom + 8}px`;
   popup.style.left = `${clamp(r.left - 20, 8, Math.max(8, innerWidth - popup.offsetWidth - 8))}px`;
 }
 function closePopups() { palette.hidden = themes.hidden = $('look').hidden = true; }
+
+function foldToolbar(folded) {
+  prefs.folded = folded;
+  closePopups();
+  $('toolbar').classList.toggle('folded', folded);
+  const title = folded ? 'Bring the toolbar back (U)' : 'Put the toolbar away (U)';
+  $('barToggle').title = title;
+  $('barToggle').setAttribute('aria-label', title);
+  $('barToggle').setAttribute('aria-expanded', !folded);
+}
+$('barToggle').addEventListener('click', () => { foldToolbar(!prefs.folded); savePrefs(); });
 
 // Light and dark. Only the view changes: saved files and screenshots keep white pages.
 function applyLook() {
@@ -2160,14 +2172,27 @@ const zoomBy = (scaleFactor, origin) => { if (viewer.pdfDocument) viewer.updateS
 const fitWidth = () => { if (viewer.pdfDocument) viewer.currentScaleValue = 'page-width'; };
 $('zoomIn').addEventListener('click', () => zoomBy(1.15));
 $('zoomOut').addEventListener('click', () => zoomBy(1 / 1.15));
-$('fit').addEventListener('click', fitWidth);
-container.addEventListener('wheel', (e) => {
+// Where the width already fits, the button shows the whole page instead, so a click always does something.
+$('fit').addEventListener('click', () => {
+  if (!viewer.pdfDocument) return;
+  if ($('fit').dataset.next !== 'page') { fitWidth(); return; }
+  const pageNumber = viewer.currentPageNumber;
+  viewer.currentScaleValue = 'page-fit';
+  viewer.scrollPageIntoView({ pageNumber });
+});
+eventBus.on('scalechanging', () => {
+  const page = viewer.currentScaleValue === 'page-width';
+  const title = page ? 'Show the whole page' : 'Fit width (Ctrl+0)';
+  $('fit').dataset.next = page ? 'page' : 'width';
+  $('fit').title = title;
+  $('fit').setAttribute('aria-label', title);
+});container.addEventListener('wheel', (e) => {
   if (!e.ctrlKey) return;
   e.preventDefault();
   zoomBy(Math.exp(-clamp(e.deltaY, -60, 60) / 300), [e.clientX, e.clientY]);
 }, { passive: false });
 new ResizeObserver(() => {
-  if (viewer.pdfDocument && viewer.currentScaleValue === 'page-width') fitWidth();
+  if (viewer.pdfDocument && /^page-/.test(viewer.currentScaleValue)) viewer.currentScaleValue = viewer.currentScaleValue;
 }).observe(container);
 
 const findbar = $('findbar');
@@ -2232,6 +2257,7 @@ addEventListener('keydown', (e) => {
   else if (key === 's') $('themesToggle').click();
   else if (key === 'b') $('sideToggle').click();
   else if (key === 'm') toggleComments();
+  else if (key === 'u') $('barToggle').click();
   else if (key === 'd') { prefs.pages = prefs.pages === 'dark' ? 'white' : 'dark'; applyLook(); savePrefs(); }
   else if (key === 'enter' && selected && !e.target.matches('button')) openNote(selected);
   else if (key === 'delete' || key === 'backspace') deleteSelected();
@@ -2260,6 +2286,7 @@ addEventListener('message', async ({ data: msg }) => {
       cleanNotes();
       for (const p of Object.values(prefs.paint)) if (p.theme && !Object.hasOwn(R.THEMES, p.theme)) delete p.theme;
       applyLook();
+      foldToolbar(prefs.folded);
       refreshMine();
       refreshDraft();
     }

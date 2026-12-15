@@ -78,6 +78,7 @@ More shortcuts:
 | `C` / `S` | Colors and gradients / themes and stickers |
 | `M` | Show or hide comments |
 | `B` | Side panel |
+| `U` | Put the toolbar away, or bring it back |
 | `D` | Dark pages on and off |
 | `[` `]` | Smaller, larger |
 | `Shift` while drawing | Straight line |
