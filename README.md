@@ -44,7 +44,7 @@ Everything you add to a PDF is saved **inside the PDF**. There is no account, an
 Circe is available only from the Visual Studio Code Marketplace:
 
 1. In VS Code, open the Extensions view (`Ctrl+Shift+X`).
-2. Search for **Circe by Meherun Mehnaj** and click **Install**.
+2. Search for **Circe**, check that the publisher is **Meherun Mehnaj**, and click **Install**.
 
 If you find it for download anywhere else, it isn't from me.
 

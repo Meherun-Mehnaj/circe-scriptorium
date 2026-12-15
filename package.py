@@ -1,4 +1,4 @@
-"""Build circe-by-meherun-mehnaj-<version>.vsix without Node.  Usage: python package.py
+"""Build circe-<version>.vsix without Node.  Usage: python package.py
 
 The details file has the same fields as in extensions the Marketplace has accepted. VS Code
 installs a package with fewer, but the Marketplace refuses the upload.
@@ -12,7 +12,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 root = Path(__file__).resolve().parent
 pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
-out = root / f"{pkg['displayName'].lower().replace(' ', '-')}-{pkg['version']}.vsix"
+out = root / f"{pkg['name']}-{pkg['version']}.vsix"
 source = pkg["repository"]["url"]
 web = source.removesuffix(".git")
 
