@@ -1,0 +1,48 @@
+Circe by Meherun Mehnaj
+Copyright (c) 2026 Meherun Mehnaj. All rights reserved.
+
+This is not open-source software. Circe, including its source code, design,
+artwork, stickers, icon, documentation and name, belongs to Meherun Mehnaj.
+
+WHAT YOU MAY DO
+
+You may download Circe free of charge from its official page on the Visual
+Studio Code Marketplace, published by Meherun Mehnaj, and install and use it
+for personal, academic or professional work.
+
+Everything you make with Circe, such as your notes, highlights, drawings and
+exports, is yours.
+
+WHAT YOU MAY NOT DO
+
+Without written permission from Meherun Mehnaj, you may not:
+
+ 1. copy, publish, upload, share, sell, rent or sublicense Circe or any part
+    of it, or offer it for download anywhere else;
+ 2. change Circe or make other software based on it;
+ 3. use its source code, artwork or stickers in another project;
+ 4. present Circe or any part of it as your own work, or remove this notice;
+ 5. use the name Circe or its icon for another extension in a way that suggests
+    it is this one or comes from the same author.
+
+Being able to see the source code does not give you permission to reuse it.
+Nothing here limits rights that the law gives you and that cannot be waived, or
+rights that a hosting service's terms give its users.
+
+SOFTWARE BY OTHERS
+
+Circe includes the following software, which is not covered by this license. It
+belongs to its authors and stays under its own terms, included with it:
+
+  - pdf.js   (Apache License 2.0)   media/pdfjs/
+  - pdf-lib  (MIT License)          lib/pdf-lib.min.js
+  - KaTeX    (MIT License)          media/katex/
+
+NO WARRANTY
+
+Circe is provided "as is", without warranty of any kind, express or implied. To
+the extent the law allows, Meherun Mehnaj is not liable for any claim, damage or
+loss of data arising from its use. Keep a copy of PDFs that matter to you.
+
+To ask for permission, open an issue in the circe-scriptorium
+repository on GitHub.
