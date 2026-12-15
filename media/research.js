@@ -62,7 +62,7 @@ export async function textLines(pdfPage) {
       if (!line) line = { text: '', x0: x, x1: x, y, h: 0, items: [] };
       else if (gap > line.h * 0.16 && !/\s$/.test(line.text) && !/^\s/.test(it.str)) line.text += ' ';
       line.text += it.str;
-      line.items.push({ str: it.str, x, y, w: it.width, h });
+      line.items.push({ str: it.str, x, y, w: it.width, h, at: line.text.length - it.str.length }); // at: offset in the line's text
       line.x0 = Math.min(line.x0, x);
       line.x1 = Math.max(line.x1, x + it.width);
       line.h = Math.max(line.h, h);

@@ -156,22 +156,22 @@ class CirceEditor {
     });
   }
 
-  /** Open a PDF and, if given, show one of its marks. */
-  async goTo(uri, id) {
+  /** Open a PDF and, if given, show one of its marks, or a spot: { page, quads }. */
+  async goTo(uri, id, spot) {
     const key = uri.toString();
-    if (id) this.wanted.set(key, id);
+    if (id || spot) this.wanted.set(key, { id, spot });
     const open = [...(this.docs.get(key)?.panels ?? [])][0];
     if (open) open.reveal();
-    else await vscode.commands.executeCommand('vscode.openWith', uri, VIEW_TYPE);
+    else await vscode.commands.executeCommand('vscode.openWith', uri, VIEW_TYPE, spot ? vscode.ViewColumn.Beside : undefined); // keep what is being read next to it
     const doc = this.docs.get(key);
     if (doc && open && doc.ready.has(open)) this.deliver(doc, open);
   }
 
   deliver(doc, panel) {
     const key = doc.uri.toString();
-    const id = this.wanted.get(key);
+    const wanted = this.wanted.get(key);
     this.wanted.delete(key);
-    if (id) panel.webview.postMessage({ type: 'goto', id });
+    if (wanted) panel.webview.postMessage({ type: 'goto', ...wanted });
   }
 
   edit(doc, panel, { label, changes }) {

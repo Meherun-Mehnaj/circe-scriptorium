@@ -1,5 +1,6 @@
-// The Research Library page: map, collections, comparison.
+// The Research Library page: map, gaps, collections, comparison.
 import * as pdfjsLib from './pdfjs/pdf.min.mjs';
+import { Reading, showOverview } from './reading.js';
 import { paperTitle, pdfOpener, referenceText, renderLatex, renderText, squash } from './research.js';
 
 const { TAGS, clamp } = globalThis.Circe;
@@ -53,7 +54,7 @@ function kindOf(m) {
 const allCards = () => [...papers.values()].flatMap((paper) =>
   [...paper.marks].sort((a, b) => (a.page ?? -1) - (b.page ?? -1) || a.z - b.z).map((m) => ({ paper, m, kind: kindOf(m) })));
 
-const openAt = (key, id) => vscode.postMessage({ type: 'open', key, id });
+const openAt = (key, id, spot) => vscode.postMessage({ type: 'open', key, id, spot });
 let statusTimer;
 function status(text, stay = false) {
   clearTimeout(statusTimer);
@@ -66,8 +67,8 @@ function status(text, stay = false) {
 const refresh = debounce(() => draw(), 50);
 function draw() {
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-selected', b.dataset.view === state.view);
-  for (const id of ['map', 'cards', 'compare']) $(id).hidden = id !== state.view;
-  ({ map: drawMap, cards: drawCards, compare: drawCompare })[state.view]();
+  for (const id of ['map', 'gaps', 'cards', 'compare']) $(id).hidden = id !== state.view;
+  ({ map: drawMap, gaps: drawGaps, cards: drawCards, compare: drawCompare })[state.view]();
 }
 for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => { closeLink(); keep({ view: b.dataset.view }); draw(); });
 
@@ -310,7 +311,8 @@ const paperKey = (key) => (papers.has(key) || !/#[\w-]{1,64}$/.test(key) ? null 
 const past = [];
 const future = [];
 const snapshot = () => JSON.stringify({ nodes: map.nodes, links: map.links });
-const saveMap = () => vscode.postMessage({ type: 'map', map });
+let mapLoads = 0; // which map this is, when the file was loaded again
+const saveMap = () => vscode.postMessage({ type: 'map', map, loads: mapLoads });
 
 /** Change the map so that it can be undone. */
 function change(run) {
@@ -342,6 +344,7 @@ const nodes = new Map(); // key -> element
 let picked = null; // key of the selected node
 let connecting = null; // key of the node a new link starts from, after "Connect"
 let editing = null; // id of the link being edited
+let panel = null; // what the side panel shows: { type: 'link', id } or { type: 'paper', key }
 
 function place() {
   $('world').style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
@@ -408,6 +411,7 @@ function nodeContent(key) {
     if (paper) tool('Open', 'Open the PDF here (double-click)', () => openAt(paper.key, card?.m.id));
     tool('Connect', 'Then click what it relates to', () => { connecting = key; status('Click the paper or card it relates to. Esc to cancel.', true); });
     if (paper && !card) {
+      tool('Overview', 'Its main idea, method, results and limits, in its own words', () => showPanel({ type: 'paper', key }));
       const own = paper.marks.filter((m) => kindOf(m) !== 'highlight' && !nodeAt(`${key}#${m.id}`));
       if (own.length) tool(`+ ${own.length} card${own.length > 1 ? 's' : ''}`, 'Put its notes and cards on the map', () => addNodes(own.map((m) => `${key}#${m.id}`)));
     }
@@ -429,6 +433,7 @@ function drawMap() {
   $('arrange').disabled = $('mapFit').disabled = !map.nodes.length;
   $('findCites').disabled = papers.size < 2 || finding;
   if (picked && !nodeAt(picked)) picked = null;
+  if (panel?.type === 'link' && !map.links.some((l) => l.id === panel.id)) closePanel();
 
   const focused = document.activeElement?.closest?.('.node')?.dataset.key;
   nodes.clear();
@@ -506,8 +511,8 @@ function drawLinks() {
     const d = `M${x1} ${y1}Q${mid[0]} ${mid[1]} ${x2} ${y2}`;
     const color = colorOf(l.label);
     const mine = l.from === picked || l.to === picked;
-    const quiet = l.label === 'cites' && crowded && !mine && l.id !== editing;
-    const g = svgEl('g', { class: ['link', l.id === editing && 'on', quiet && 'quiet', near.size && !mine && 'dim'].filter(Boolean).join(' '), 'data-id': l.id });
+    const quiet = l.label === 'cites' && crowded && !mine && l.id !== editing && l.id !== panel?.id;
+    const g = svgEl('g', { class: ['link', (l.id === editing || l.id === panel?.id) && 'on', quiet && 'quiet', near.size && !mine && 'dim'].filter(Boolean).join(' '), 'data-id': l.id });
     g.append(
       svgEl('path', { class: 'line', d, stroke: color, 'marker-end': `url(#arrow-${color.slice(1)})` }),
       svgEl('path', { class: 'grab', d }),
@@ -780,7 +785,7 @@ canvas.addEventListener('wheel', (e) => {
 
 addEventListener('keydown', (e) => {
   if (state.view !== 'map') return;
-  if (e.key === 'Escape') { connecting = null; status(''); closeLink(); return; }
+  if (e.key === 'Escape') { connecting = null; status(''); if (editing) closeLink(); else closePanel(); return; }
   if (e.target.matches('input, textarea, select')) return;
   const key = e.key.toLowerCase();
   const done = () => { e.preventDefault(); e.stopPropagation(); };
@@ -883,28 +888,33 @@ function learn(key, withRefs) {
 }
 
 let finding = false;
-async function findCitations() {
-  if (finding) return;
-  finding = true;
-  drawMap();
-  try {
-    const keys = [...papers.keys()];
-    for (const [i, key] of keys.entries()) {
-      status(`Reading references, ${i + 1} of ${keys.length}…`, true);
-      await learn(key, true);
-    }
-  } finally {
-    finding = false;
+const pairOf = (from, to) => `${from}\n${to}`;
+
+/** Which papers cite which: [[from, to]]. Reads the reference lists that haven't been read yet. */
+async function citedPairs() {
+  const keys = [...papers.keys()];
+  for (const [i, key] of keys.entries()) {
+    if (papers.get(key)?.refs === undefined) status(`Reading references, ${i + 1} of ${keys.length}…`, true);
+    await learn(key, true);
   }
   const list = [...papers.values()].map((p) => ({ key: p.key, title: squash(p.title || ''), refs: p.refs || '' }));
-  const found = [];
-  for (const a of list) {
-    for (const b of list) {
-      // Very short titles could turn up inside other words.
-      if (a.key === b.key || a.title === b.title || b.title.length < 12 || !a.refs.includes(b.title)) continue;
-      if (!map.links.some((l) => l.from === a.key && l.to === b.key)) found.push([a.key, b.key]);
-    }
-  }
+  // Very short titles could turn up inside other words.
+  return list.flatMap((a) => list.filter((b) => a.key !== b.key && a.title !== b.title && b.title.length >= 12 && a.refs.includes(b.title)).map((b) => [a.key, b.key]));
+}
+
+/** With `auto`, only connect what is new, and leave the view as it is. */
+async function findCitations({ auto = false } = {}) {
+  if (finding) return;
+  finding = true;
+  if (state.view === 'map') drawMap();
+  let pairs;
+  try { pairs = await citedPairs(); } finally { finding = false; }
+  const seen = new Set(map.seen);
+  const found = pairs.filter(([from, to]) => !map.links.some((l) => l.from === from && l.to === to) && !(auto && seen.has(pairOf(from, to))));
+  const all = [...new Set([...seen, ...pairs.map(([from, to]) => pairOf(from, to))])];
+  const fresh = all.length !== map.seen?.length;
+  map.seen = all;
+  if (fresh && !found.length) saveMap();
   if (found.length) {
     const wasEmpty = !map.nodes.length;
     change(() => {
@@ -918,15 +928,266 @@ async function findCitations() {
       for (const [from, to] of found) link(from, to, 'cites');
       if (wasEmpty) { drawMap(); arrange(); }
     });
-    drawMap();
-    fit();
+    if (state.view === 'map') { drawMap(); if (!auto) fit(); }
   }
-  const unread = list.filter((p) => !p.refs).length;
-  drawMap();
+  if (auto) return found.length;
+  const unread = [...papers.values()].filter((p) => !p.refs).length;
+  if (state.view === 'map') drawMap();
   status(`${found.length ? `Added ${found.length} citation${found.length > 1 ? 's' : ''}.` : 'No new citations between these papers.'}${unread ? ` ${unread} had no reference list I could read.` : ''}`);
 }
-$('findCites').addEventListener('click', findCitations);
-$('startCites').addEventListener('click', findCitations);
+$('findCites').addEventListener('click', () => findCitations());
+$('startCites').addEventListener('click', () => findCitations());
+
+/** Once someone has connected their papers, or looked for gaps, new PDFs are taken in without asking. */
+async function keepUp() {
+  if (!$('notice').hidden) return;
+  const n = map.seen ? await findCitations({ auto: true }) : 0;
+  if ([...papers.values()].some((p) => p.gaps)) await findGaps({ auto: true });
+  if (n) status(`Connected ${n} new citation${n > 1 ? 's' : ''}. Undo takes them off the map again.`);
+}
+
+// ───────────────────────── Reading a paper ─────────────────────────
+
+const studies = new Map(); // what was found, until the files change
+
+/** Open a paper and run something on it. One at a time, after the titles and references. */
+function study(key, name, run) {
+  const id = `${key}\n${name}`;
+  if (studies.has(id)) return studies.get(id);
+  const result = queue.then(async () => {
+    const data = papers.has(key) && await bytesOf(key);
+    if (!data) return null;
+    let task;
+    try {
+      task = await openPdf(data);
+      return await run(new Reading(await task.promise));
+    } catch (err) {
+      console.warn(`Could not read ${key}: ${err.message}`);
+      return null;
+    } finally {
+      await task?.destroy();
+    }
+  });
+  queue = result.catch(() => {});
+  studies.set(id, result);
+  result.then((r) => { if (!r) studies.delete(id); });
+  return result;
+}
+
+/** A sentence from a paper. Clicking it opens the paper there. `item` has `text`, or `parts` with the citation marked. */
+function sentence(key, item, note = '') {
+  const b = make('button', 'say');
+  b.title = `Open ${fileName(key)} here`;
+  const said = make('span', 'said');
+  for (const p of item.parts ?? [{ text: item.text }]) said.append(p.cite ? make('mark', '', p.text) : p.cue ? make('em', '', p.text) : p.text);
+  b.append(said, make('span', 'where', [`Page ${item.page + 1}`, item.section, note].filter(Boolean).join(' · ')));
+  b.addEventListener('click', () => openAt(key, undefined, { page: item.page, quads: item.quads }));
+  return b;
+}
+
+// ───────────────────────── Side panel ─────────────────────────
+
+
+function closePanel() {
+  if (!panel) return;
+  panel = null;
+  $('panel').hidden = true;
+  drawLinks();
+}
+$('panelClose').addEventListener('click', closePanel);
+
+async function showPanel(next) {
+  closeLink();
+  panel = next;
+  $('panel').hidden = false;
+  drawLinks();
+  const body = $('panelBody');
+  const waitFor = (title) => body.replaceChildren(make('h3', '', title), make('p', 'small', 'Reading…'));
+  const parts = next.type === 'paper' ? await paperPanel(next.key, waitFor) : await linkPanel(map.links.find((l) => l.id === next.id), waitFor);
+  if (panel !== next) return; // something else was chosen in the meantime
+  body.replaceChildren(...parts);
+  $('panel').scrollTop = 0;
+}
+
+async function paperPanel(key, waitFor) {
+  waitFor(titleOf(key));
+  const found = await study(key, 'overview', (reading) => reading.overview());
+  const node = make('div');
+  if (found) showOverview(node, found, { go: ({ page, quads }) => openAt(key, undefined, { page, quads }) });
+  else node.append(make('p', 'small', 'This PDF could not be read.'));
+  const links = map.links.filter((l) => (l.from === key || l.to === key) && papers.has(l.from) && papers.has(l.to));
+  const list = links.map((l) => {
+    const b = make('button', 'say');
+    b.append(make('span', 'said', titleOf(l.from === key ? l.to : l.from)), make('span', 'where', l.from === key ? `This paper ${l.label} it` : `It ${l.label} this paper`));
+    b.title = 'Show where and how they connect';
+    b.addEventListener('click', () => showPanel({ type: 'link', id: l.id }));
+    return b;
+  });
+  return [make('h3', '', titleOf(key)), node, ...(list.length ? [make('h4', '', 'Connections'), ...list] : [])];
+}
+
+/** Where one paper cites the other, how, and which gap it answers. */
+async function linkPanel(link, waitFor) {
+  const [from, to] = [link.from, link.to].map((k) => paperKey(k) || k);
+  const head = make('h3', '', titleOf(from));
+  head.append(make('span', 'rel', ` ${link.label} `), titleOf(to));
+  waitFor(head.textContent);
+  if (from === to) return [head, make('p', 'small', 'Both ends belong to the same paper.')];
+
+  const look = async (a, b) => {
+    await learn(b, false);
+    const title = papers.get(b)?.title;
+    return title && papers.has(a) ? study(a, pairOf('link', b), async (reading) => ({ ...await reading.mentions(title), gap: await reading.gaps(title) })) : null;
+  };
+  const out = [head];
+  let any = false;
+  for (const [a, b] of [[from, to], [to, from]]) {
+    const found = await look(a, b);
+    if (!found?.entry) continue;
+    any = true;
+    const { passages, gap, entry } = found;
+    const clear = passages.filter((p) => p.how !== 'in a table or list');
+    const tables = passages.filter((p) => p.how === 'in a table or list');
+    if (gap.gaps.length && !map.notGaps?.includes(pairOf(a, b))) {
+      out.push(make('h4', '', 'The gap it answers'), ...gap.gaps.map((g) => sentence(a, g, g.group && 'said of several papers')),
+        make('h4', '', gap.near ? 'What it does about it' : 'Its own approach'), ...gap.answers.map((g) => sentence(a, g)));
+    }
+    out.push(make('h4', '', passages.length
+      ? `${a === from ? 'Cited' : `${titleOf(a)} also cites the first one`} in ${passages.length} place${passages.length > 1 ? 's' : ''}`
+      : `${titleOf(a)} has it in its reference list, but I could not find where it is mentioned`));
+    const counts = {};
+    for (const p of clear) counts[p.how] = (counts[p.how] || 0) + 1;
+    const ways = Object.entries(counts).sort((x, y) => y[1] - x[1]);
+    if (ways.length) {
+      const row = make('div', 'ways');
+      row.append(...ways.map(([how, n]) => make('span', '', `${how} ×${n}`)));
+      out.push(row);
+    }
+    const best = ['extends', 'uses', 'compares with'].map((label) => [label, clear.filter((p) => p.label === label).length]).sort((x, y) => y[1] - x[1])[0];
+    if (a === link.from && b === link.to && link.label === 'cites' && best[1]) {
+      const b2 = make('button', 'suggest', `Label the arrow “${best[0]}”`);
+      b2.title = 'A suggestion from the wording below. You can change it by clicking the arrow.';
+      b2.addEventListener('click', () => {
+        change(() => { map.links = map.links.map((l) => (l.id === link.id ? { ...l, label: best[0] } : l)); });
+        showPanel({ type: 'link', id: link.id });
+      });
+      out.push(b2);
+    }
+    const nodesOf = (list) => list.map((p) => sentence(a, p, p.how));
+    const FIRST = 6;
+    out.push(...nodesOf(clear.slice(0, FIRST)));
+    const rest = [...clear.slice(FIRST), ...tables];
+    if (rest.length) {
+      const more = make('button', 'more', `Show ${rest.length} more${tables.length ? ', including tables and lists' : ''}`);
+      more.addEventListener('click', () => more.replaceWith(...nodesOf(rest)));
+      out.push(more);
+    }
+    const source = sentence(a, { text: entry.text, page: entry.page, section: 'reference list', quads: [[[40, entry.y + 2], [560, entry.y + 2], [560, entry.y - 12], [40, entry.y - 12]]] });
+    source.classList.add('entry');
+    out.push(source);
+  }
+  if (!any) out.push(make('p', 'small', 'Neither paper cites the other, as far as I can tell, so there is no passage to show. The connection is one you made yourself.'));
+  else out.push(make('p', 'small', 'The sentences are from the papers. “Builds on it”, “uses it” and the gap are read from the wording on your computer, so check them before you rely on them.'));
+  return out;
+}
+$('linkWhere').addEventListener('click', () => showPanel({ type: 'link', id: editing }));
+
+// ───────────────────────── Gaps ─────────────────────────
+
+const GAP_RULES = 1; // raise this when the rules change, so that papers are read again
+let lookingForGaps = false;
+let looked = false;
+const gapsOf = (key) => (papers.get(key)?.gaps?.rules === GAP_RULES ? papers.get(key).gaps.found : null);
+
+async function findGaps({ auto = false } = {}) {
+  if (lookingForGaps || papers.size < 2) return;
+  lookingForGaps = true;
+  if (state.view === 'gaps') drawGaps();
+  try {
+    const wanted = new Map(); // paper -> the papers it cites that weren't looked at yet
+    for (const [from, to] of await citedPairs()) if (!gapsOf(from)?.[to]) wanted.set(from, [...(wanted.get(from) ?? []), to]);
+    let n = 0;
+    for (const [from, cited] of wanted) {
+      status(`Looking for gaps, paper ${++n} of ${wanted.size}…`, true);
+      const found = await study(from, pairOf('gaps', cited.join('\n')), async (reading) => {
+        const all = {};
+        for (const to of cited) all[to] = await reading.gaps(papers.get(to)?.title || '');
+        return all;
+      });
+      if (!found || !papers.has(from)) continue;
+      const gaps = { rules: GAP_RULES, found: { ...gapsOf(from), ...found } };
+      papers.get(from).gaps = gaps;
+      vscode.postMessage({ type: 'facts', key: from, facts: { gaps } });
+      if (state.view === 'gaps') drawGaps();
+    }
+    status('');
+    looked = true;
+  } finally {
+    lookingForGaps = false;
+  }
+  if (state.view === 'gaps') drawGaps();
+  else if (!auto) status('Done. See the Gaps tab.');
+}
+$('findGaps').addEventListener('click', () => findGaps());
+
+/** One entry per paper that answers gaps: { key, answers, gaps: [{ to, items }] }. */
+function shownGaps() {
+  const only = $('gapPaper').value;
+  const list = [];
+  for (const { key } of papers.values()) {
+    const gaps = Object.entries(gapsOf(key) ?? {})
+      .filter(([to, g]) => g.gaps.length && papers.has(to) && !map.notGaps?.includes(pairOf(key, to)) && (!only || only === key || only === to));
+    if (!gaps.length) continue;
+    const answers = new Map(); // the same sentence often answers several gaps
+    for (const near of [true, false]) {
+      for (const [, g] of gaps) if (g.near === near && (near || !answers.size)) for (const a of g.answers) answers.set(a.text, a);
+    }
+    list.push({ key, answers: [...answers.values()].slice(0, 4), gaps: gaps.map(([to, g]) => ({ to, items: g.gaps })) });
+  }
+  return list.sort((a, b) => b.gaps.length - a.gaps.length);
+}
+
+function drawGaps() {
+  fillPapers($('gapPaper'), 'All papers');
+  const done = looked || [...papers.keys()].some(gapsOf);
+  const list = shownGaps();
+  $('findGaps').disabled = lookingForGaps || papers.size < 2;
+  $('findGaps').textContent = lookingForGaps ? 'Looking…' : 'Look for gaps';
+  $('findGaps').hidden = done && !lookingForGaps;
+  $('exportGaps').disabled = !list.length;
+  $('gapList').dataset.empty = !loaded ? 'Reading your papers…'
+    : lookingForGaps ? 'Reading your papers. Results show up here as they are found.'
+      : done ? 'No gaps found here. Papers don\'t always say outright what was missing in earlier work.'
+        : 'Which paper solves what another one left open, and how? “Look for gaps” reads your papers for places where one says what another can\'t do, and what it does about it.';
+  $('gapList').replaceChildren(...list.map(({ key, answers, gaps }) => {
+    const node = make('article', 'solver');
+    node.append(make('h3', '', titleOf(key)));
+    const left = make('div');
+    left.append(make('h4', '', 'Gaps it answers'));
+    for (const { to, items } of gaps) {
+      const block = make('div', 'gap');
+      const top = make('header');
+      const not = make('button', '', 'Not a gap');
+      not.title = 'Take this one off the list';
+      not.addEventListener('click', () => { map.notGaps = [...(map.notGaps ?? []), pairOf(key, to)]; saveMap(); drawGaps(); });
+      top.append(make('strong', '', `In ${titleOf(to)}`), not);
+      block.append(top, ...items.map((g) => sentence(key, g, g.group && 'said of several papers')));
+      left.append(block);
+    }
+    const right = make('div');
+    right.append(make('h4', '', 'How it solves them'), ...answers.map((a) => sentence(key, a)));
+    node.append(left, right);
+    return node;
+  }), ...(list.length ? [make('p', 'small', 'These are the papers\' own sentences, found by their wording on your computer. They are what the newer paper says about the older one, so treat them as leads and check them.')] : []));
+}
+$('gapPaper').addEventListener('change', drawGaps);
+
+$('exportGaps').addEventListener('click', () => {
+  const line = (x) => `- ${x.text} (page ${x.page + 1})`;
+  const body = shownGaps().map(({ key, answers, gaps }) => [`## ${titleOf(key)}`, '### Gaps it answers',
+    ...gaps.map(({ to, items }) => `**In ${titleOf(to)}**\n\n${items.map(line).join('\n')}`), '### How it solves them', answers.map(line).join('\n')].join('\n\n')).join('\n\n');
+  vscode.postMessage({ type: 'export', title: 'Research gaps', markdown: `# Which paper answers which gap\n\nSentences found by their wording. Check them before you rely on them.\n\n${body}\n`, files: [] });
+});
 
 // ───────────────────────── Messages ─────────────────────────
 
@@ -936,6 +1197,7 @@ addEventListener('message', ({ data: msg }) => {
     if (msg.ui === 'auto') delete document.documentElement.dataset.ui; else document.documentElement.dataset.ui = msg.ui;
   } else if (msg.type === 'map') {
     map = msg.map;
+    mapLoads = msg.loads;
     past.length = future.length = 0;
     $('notice').textContent = msg.problem;
     $('notice').hidden = !msg.problem;
@@ -948,7 +1210,9 @@ addEventListener('message', ({ data: msg }) => {
     status(msg.noFolder ? 'Open a folder with PDFs to use the Library.' : '', msg.noFolder);
     draw();
     if (!fitted && state.view === 'map') { fitted = true; fit(); }
+    studies.clear();
     for (const key of papers.keys()) if (papers.get(key).title === undefined) learn(key, false).then(refresh);
+    keepUp();
   } else if (msg.type === 'paper') {
     papers.set(msg.paper.key, { ...papers.get(msg.paper.key), ...msg.paper });
     refresh();

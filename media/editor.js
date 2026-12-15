@@ -1,4 +1,5 @@
 import * as pdfjsLib from './pdfjs/pdf.min.mjs';
+import { Reading, showOverview } from './reading.js';
 import { captionNear, Citations, hasMath, pdfOpener, renderLatex, renderText } from './research.js';
 
 const R = globalThis.Circe;
@@ -73,6 +74,7 @@ const prefs = {
   mine: [],
   draft: [],
   cycle: 0,
+  comments: false, // comments stay out of sight until asked for
 };
 let mixed = '#ff6bd6'; // the color in the mixer
 let inkTool = 'text'; // last tool that has a color; the palette edits this one
@@ -80,6 +82,10 @@ const marks = new Map();
 const overlays = new Map(); // page index -> overlay
 let selected = null;
 let locked = '';
+let note = null; // while the note editor is open: { id, before: the mark as VS Code knows it }
+
+/** Text that only carries a comment is drawn while comments are shown, or while it is being worked on. */
+const shown = (m) => !m.quiet || prefs.comments || selected?.id === m.id || note?.id === m.id;
 
 const THEME_OPACITY = { pen: 1, marker: 0.9, text: 0.5, note: 1 };
 const PLAIN_OPACITY = { pen: 1, marker: 0.5, text: 0.5, note: 1 };
@@ -149,6 +155,7 @@ linkService.setViewer(viewer);
 const openPdf = pdfOpener(pdfjsLib, BASE);
 let loadingTask = null;
 let citations = null;
+let overview = null; // what the paper says about itself, once asked for
 
 async function loadPdf(data) {
   const restore = viewer.pdfDocument && { top: container.scrollTop, left: container.scrollLeft, scale: viewer.currentScaleValue };
@@ -161,6 +168,8 @@ async function loadPdf(data) {
   loadingTask = await openPdf(data);
   const pdf = await loadingTask.promise;
   citations = new Citations(pdf);
+  overview = null;
+  drawOverview();
   eventBus.on('pagesinit', () => {
     viewer.currentScaleValue = restore ? restore.scale : 'page-width';
     if (restore) container.scrollTo(restore.left, restore.top);
@@ -215,6 +224,7 @@ class Overlay {
   get scale() { return this.over.getBoundingClientRect().width / this.viewport.width; }
 
   draw(mark) {
+    if (!shown(mark)) { this.erase(mark.id); return; }
     const node = markNode(mark, prefs.pages === 'dark');
     const old = this.nodes.get(mark.id);
     if (old) {
@@ -227,14 +237,13 @@ class Overlay {
     this.nodes.set(mark.id, node);
     this.badges.get(mark.id)?.remove();
     this.badges.delete(mark.id);
-    if (mark.comment && mark.kind !== 'note') {
+    if (prefs.comments && mark.comment && mark.kind !== 'note') {
       const [, , x, y] = R.bbox(mark);
       const badge = el('g', { class: 'badge', transform: `translate(${x} ${y})` });
       badge.append(el('circle', { r: 4.5, fill: mark.stops[0] }), el('circle', { r: 1.6, class: 'dot' }));
       this.badges.set(mark.id, badge);
       this.overG.append(badge);
     }
-    return node;
   }
 
   erase(id) {
@@ -414,7 +423,7 @@ const pageBeside = ({ clientX: x, clientY: y, target }) => {
   })?.[0];
 };
 const topMarkAt = (page, [x, y], tol) =>
-  sorted().reverse().sort((a, b) => R.onTop(b) - R.onTop(a)).find((m) => m.page === page && R.hit(m, x, y, tol));
+  sorted().reverse().sort((a, b) => R.onTop(b) - R.onTop(a)).find((m) => m.page === page && shown(m) && R.hit(m, x, y, tol));
 
 container.addEventListener('pointerdown', (e) => {
   closePopups();
@@ -592,14 +601,14 @@ function endGesture(e, cancelled) {
     } else {
       put(selected);
       select(selected);
-      if (selected.comment || selected.kind === 'note') openNote(selected);
+      if (opensOnClick(selected)) openNote(selected);
     }
   } else if (g.type === 'click') {
     const still = Math.hypot(e.clientX - g.x, e.clientY - g.y) < 4;
     if (!still) return;
     const mark = topMarkAt(g.page, g.start, 4 / g.overlay.scale) || null;
     if (prefs.tool === 'select') select(mark);
-    if (mark && (mark.comment || mark.kind === 'note')) openNote(mark);
+    if (mark && opensOnClick(mark)) openNote(mark);
   }
 }
 
@@ -626,15 +635,27 @@ function eraseAlong(g, to) {
     const x = from[0] + ((to[0] - from[0]) * i) / steps;
     const y = from[1] + ((to[1] - from[1]) * i) / steps;
     for (const m of [...marks.values()]) {
-      if (m.page === g.page && R.hit(m, x, y, tol)) { g.gone.push(m); remove(m.id); }
+      if (m.page === g.page && shown(m) && R.hit(m, x, y, tol)) { g.gone.push(m); remove(m.id); }
     }
   }
   g.last = to;
 }
 
+const opensOnClick = (m) => m.kind === 'note' || (!!m.comment && (prefs.comments || m.quiet));
+
+/** Draw a mark that only carries a comment again, because it may have to appear or disappear. */
+function redrawQuiet(id) {
+  const m = marks.get(id);
+  if (m?.quiet) overlays.get(m.page)?.draw(m);
+}
+
 function select(mark) {
   if (selected) overlays.get(selected.page)?.outline(null);
+  const was = selected;
   selected = mark;
+  if (was && was.id !== mark?.id) redrawQuiet(was.id);
+  if (mark) redrawQuiet(mark.id);
+  if (was?.id !== mark?.id) placeComments();
   if (mark) overlays.get(mark.page)?.outline(mark);
   placeActions();
   refreshControls();
@@ -698,21 +719,30 @@ const measure = (s) => {
 /** Wrap a note's text again after its words, shape or size changed. */
 const fitNote = (mark) => (mark.kind === 'note' ? { ...mark, layout: R.layoutNote(mark, measure) } : mark);
 
-let note = null; // while the note editor is open: { id, before: the mark as VS Code knows it }
-
 function addNote(page, overlay, at) {
   const mark = fitNote(newMark('note', page, {
     points: [at.map(round)], size: prefs.size.note, shape: prefs.shape, tilt: overlay.viewport.rotation,
   }));
+  cleanNotes(); // a theme picked for this note doesn't carry over to the next one
   put(mark);
   commit('Add note', [{ id: mark.id, before: null, after: mark }]);
   select(mark);
   openNote(mark);
 }
 
-function openNote(mark) {
+/** New notes start without stickers, in the last plain color. */
+function cleanNotes() {
+  const { theme, plain } = prefs.paint.note;
+  if (!theme) return;
+  prefs.paint.note = { stops: plain ?? ['#fff08a'] };
+  savePrefs();
+}
+
+function openNote(mark, isNew = false) {
+  $('noteStickers').hidden = true;
   closeNote();
-  note = { id: mark.id, before: mark };
+  note = { id: mark.id, before: isNew ? null : mark };
+  redrawQuiet(mark.id);
   visit(mark);
   $('actions').hidden = true;
   $('tip').hidden = true;
@@ -721,8 +751,9 @@ function openNote(mark) {
   $('noteDelete').hidden = !!locked;
   $('noteLook').hidden = mark.kind !== 'note' || !!locked;
   refreshNoteLook();
-  if (!placeNear($('noteEdit'), mark)) { note = null; return; }
-  setTimeout(() => $('noteText').focus());
+  if (!placeNear($('noteEdit'), mark)) { note = null; if (isNew) remove(mark.id); return; }
+  $('noteText').focus({ preventScroll: true }); // at once, or the first letters typed would switch tools
+  setTimeout(() => { if (note?.id === mark.id) $('noteText').focus({ preventScroll: true }); }); // a click on the page takes the focus back
 }
 
 const writtenNote = () => ({ ...marks.get(note.id), comment: $('noteText').value.trim() || undefined });
@@ -739,17 +770,28 @@ $('noteText').addEventListener('input', () => {
 function saveNote() {
   if (!note || locked || !marks.has(note.id)) return;
   const after = marks.get(note.id);
-  const { before } = note;
-  if ((after.comment || '') === (before.comment || '')) return;
+  const { before } = note; // null for a comment that VS Code hasn't heard of yet
+  if ((after.comment || '') === (before?.comment || '')) return;
+  if (after.quiet && !after.comment) return; // closeNote removes it
   note.before = after;
   commit(after.kind === 'note' ? 'Write note' : 'Comment', [{ id: after.id, before, after }]);
 }
 
 function closeNote() {
   if (!note) return;
+  const { id, before } = note;
   saveNote();
+  const mark = marks.get(id);
   note = null;
   $('noteEdit').hidden = true;
+  if (mark?.quiet && !mark.comment) { // nothing was written, or all of it was deleted
+    if (selected?.id === id) select(null);
+    remove(id);
+    if (before) commit('Delete comment', [{ id, before, after: null }]);
+  } else if (mark?.comment && mark.kind !== 'note' && !prefs.comments && mark.comment !== before?.comment) {
+    say('Comment saved. Press M to show or hide comments.');
+  }
+  redrawQuiet(id);
   placeActions();
 }
 
@@ -757,10 +799,14 @@ $('noteDone').addEventListener('click', () => { closeNote(); container.focus({ p
 $('noteDelete').addEventListener('click', () => {
   saveNote();
   const mark = marks.get(note.id);
+  const known = note.before;
   note = null;
   $('noteEdit').hidden = true;
   if (selected) select(null);
-  if (mark.kind === 'note') {
+  if (mark.quiet) {
+    remove(mark.id);
+    if (known) commit('Delete comment', [{ id: mark.id, before: known, after: null }]);
+  } else if (mark.kind === 'note') {
     remove(mark.id);
     commit('Delete note', [{ id: mark.id, before: mark, after: null }]);
   } else if (mark.comment) {
@@ -776,12 +822,29 @@ function styleNote(change) {
   if (!note) return;
   select(marks.get(note.id));
   if (change.shape) { prefs.shape = change.shape; savePrefs(); }
-  if (change.stops) { prefs.paint.note = { stops: change.stops, theme: prefs.paint.note.theme }; change = { ...change, theme: selected.theme }; }
+  if (change.stops) { prefs.paint.note = { stops: change.stops }; change = { ...change, theme: selected.theme }; }
   restyle(change);
   $('noteText').focus();
 }
 
 for (const stops of NOTE_COLORS) $('noteColors').append(swatch(stops, stops.length > 1 ? 'Gradient' : stops[0], () => styleNote({ stops })));
+
+// Stickers on a note are an extra: they are only there when picked here or in the themes.
+for (const [theme, name] of [['', 'No stickers'], ...Object.entries(R.THEMES).map(([id, t]) => [id, t.name])]) {
+  const b = document.createElement('button');
+  b.title = name;
+  b.setAttribute('aria-label', name);
+  b.dataset.sticker = theme;
+  b.append(theme ? stickerIcon(theme, 0, 22) : 'None');
+  b.addEventListener('click', () => styleNote({ theme: theme || undefined }));
+  $('noteStickers').append(b);
+}
+$('noteStickersToggle').addEventListener('click', () => {
+  $('noteStickers').hidden = !$('noteStickers').hidden;
+  refreshNoteLook();
+  placeNear($('noteEdit'), marks.get(note.id));
+  $('noteText').focus();
+});
 
 function refreshNoteLook() {
   const mark = note && marks.get(note.id);
@@ -791,11 +854,14 @@ function refreshNoteLook() {
     b.title = name;
     b.setAttribute('aria-label', name);
     b.setAttribute('aria-pressed', shape === mark.shape);
-    b.append(notePreview({ ...mark, shape }, 26));
+    b.append(notePreview({ ...mark, shape, theme: undefined }, 26));
     b.addEventListener('click', () => styleNote({ shape }));
     return b;
   }));
   for (const b of $('noteColors').children) b.setAttribute('aria-pressed', b.dataset.stops === mark.stops.join());
+  for (const b of $('noteStickers').children) b.setAttribute('aria-pressed', b.dataset.sticker === (mark.theme || ''));
+  $('noteStickersToggle').textContent = mark.theme ? `Stickers: ${R.THEMES[mark.theme].name}` : '+ Stickers';
+  $('noteStickersToggle').setAttribute('aria-expanded', !$('noteStickers').hidden);
 }
 
 function notePreview(mark, s) {
@@ -813,7 +879,7 @@ function hoverComment(e) {
   // A note you can already read in full needs no bubble.
   const readable = mark?.kind === 'note' && mark.layout.lines.length && !mark.layout.lines.at(-1)[0].endsWith('…');
   const tip = $('tip');
-  tip.hidden = !mark?.comment || !!readable;
+  tip.hidden = !mark?.comment || !!readable || (mark.kind !== 'note' && !prefs.comments);
   if (tip.hidden) return;
   tip.textContent = mark.comment;
   tip.style.left = `${clamp(e.clientX + 14, 8, Math.max(8, innerWidth - tip.offsetWidth - 8))}px`;
@@ -835,6 +901,7 @@ const noteworthy = () => [...marks.values()]
   .sort((a, b) => a.page - b.page || R.bbox(b)[3] - R.bbox(a)[3]);
 
 const refreshNotes = debounce(() => {
+  refreshComments();
   const list = noteworthy();
   $('notesCopy').disabled = !list.length;
   $('noteList').dataset.empty = 'Notes, comments and highlighted text show up here.';
@@ -856,6 +923,105 @@ const refreshNotes = debounce(() => {
     return b;
   }));
 }, 50);
+
+// Comments beside the page, each next to the words it is about. They scroll along with the page.
+
+const commentCards = new Map(); // mark id -> its card
+const commented = () => noteworthy().filter((m) => m.comment && m.kind !== 'note');
+
+function refreshComments() {
+  const list = commented();
+  $('commentCount').textContent = list.length || '';
+  const title = `${prefs.comments ? 'Hide' : 'Show'} comments (M)`;
+  $('commentsToggle').title = title;
+  $('commentsToggle').setAttribute('aria-label', `${title}, ${list.length} in this PDF`);
+  $('commentsToggle').setAttribute('aria-pressed', prefs.comments);
+  $('margin').hidden = !prefs.comments;
+  if (!prefs.comments) return;
+  commentCards.clear();
+  for (const m of list) {
+    const b = document.createElement('button');
+    b.className = 'item';
+    b.style.setProperty('--mark', css(m.stops, 180));
+    for (const [tag, cls, text] of [['q', 'quote', m.kind === 'text' ? m.text : ''], ['span', 'comment', m.comment]]) {
+      if (!text) continue;
+      const n = document.createElement(tag);
+      n.className = cls;
+      n.textContent = text;
+      b.append(n);
+    }
+    b.addEventListener('click', () => {
+      setTool('select');
+      const now = marks.get(m.id);
+      if (!now) return;
+      select(now);
+      openNote(now);
+      if (!note) goTo(now); // its place on the page is out of view
+    });
+    commentCards.set(m.id, b);
+  }
+  $('comments').replaceChildren(...commentCards.values());
+  $('margin').dataset.empty = list.length ? '' : 'No comments yet. Press V, select some words and choose Comment.';
+  placeComments();
+}
+
+function placeComments() {
+  if (!prefs.comments || !viewer.pdfDocument || !commentCards.size) return;
+  const from = container.getBoundingClientRect().top - container.scrollTop;
+  const cards = [];
+  for (const [id, node] of commentCards) {
+    const m = marks.get(id);
+    const view = m && m.page < viewer.pagesCount && viewer.getPageView(m.page);
+    if (!view) continue;
+    const [x0, y0, x1, y1] = R.bbox(m);
+    const y = Math.min(view.viewport.convertToViewportPoint(x0, y0)[1], view.viewport.convertToViewportPoint(x1, y1)[1]);
+    node.classList.toggle('active', selected?.id === id);
+    cards.push({ id, node, y: view.div.getBoundingClientRect().top + view.div.clientTop + y - from });
+  }
+  for (const c of cards) c.h = c.node.offsetHeight;
+  cards.sort((a, b) => a.y - b.y);
+  const gap = 8;
+  const pushUp = (last) => { for (let i = last; i >= 0; i--) cards[i].y = Math.min(cards[i].y, cards[i + 1].y - gap - cards[i].h); };
+  const pushDown = (first) => { for (let i = first; i < cards.length; i++) cards[i].y = Math.max(cards[i].y, cards[i - 1].y + cards[i - 1].h + gap); };
+  const active = cards.findIndex((c) => c.id === selected?.id);
+  if (active >= 0) { // the chosen one sits right at its place and the others make room
+    pushUp(active - 1);
+    pushDown(active + 1);
+  } else if (cards.length) {
+    pushDown(1);
+    const end = cards[cards.length - 1];
+    end.y = Math.min(end.y, container.scrollHeight - end.h - gap);
+    pushUp(cards.length - 2);
+  }
+  for (const { node, y } of cards) node.style.top = `${Math.round(y)}px`;
+  scrollComments();
+}
+const scrollComments = () => { $('comments').style.transform = `translateY(${-container.scrollTop}px)`; };
+container.addEventListener('scroll', scrollComments);
+eventBus.on('scalechanging', () => setTimeout(placeComments));
+eventBus.on('pagesloaded', () => placeComments());
+new ResizeObserver(() => placeComments()).observe($('viewer'));
+$('margin').addEventListener('wheel', (e) => { if (!e.ctrlKey) container.scrollTop += e.deltaY; }, { passive: true });
+
+function toggleComments() {
+  closeNote();
+  prefs.comments = !prefs.comments;
+  if (!prefs.comments && selected?.quiet) select(null);
+  $('tip').hidden = true;
+  for (const m of sorted()) if (m.comment && m.kind !== 'note') overlays.get(m.page)?.draw(m);
+  refreshComments();
+  savePrefs();
+}
+$('commentsToggle').addEventListener('click', toggleComments);
+
+/** A short message that goes away by itself. */
+function say(text) {
+  const box = $('toast');
+  box.textContent = text;
+  box.hidden = false;
+  clearTimeout(say.timer);
+  say.timer = setTimeout(() => { box.hidden = true; }, 4000);
+}
 
 function goTo(mark) {
   closeNote();
@@ -918,7 +1084,7 @@ async function takeShot(page, rect) {
   }).promise;
   if (withMarks) {
     for (const top of [false, true]) {
-      const mine = sorted().filter((m) => m.page === page && R.onTop(m) === top);
+      const mine = sorted().filter((m) => m.page === page && !m.quiet && R.onTop(m) === top);
       if (!mine.length) continue;
       const svg = el('svg', { viewBox: `${x} ${y} ${w} ${h}`, width: canvas.width, height: canvas.height, preserveAspectRatio: 'none' });
       const g = el('g', { transform: `matrix(${overlay.viewport.transform.join(' ')})` });
@@ -1040,27 +1206,29 @@ const blocks = () => sorted().filter((m) => m.kind === 'block');
 const unsaved = new Map(); // blocks with typing VS Code hasn't heard about: id -> what it knows (null: nothing yet)
 let lastBlock = null; // new blocks go below the one used last
 
-function addBlock(fields) {
+/** With `stay`, the side panel keeps showing what it shows. */
+function addBlock(fields, stay = false) {
   if (locked) return;
   const list = blocks();
   const i = list.findIndex((b) => b.id === lastBlock);
   const z = i < 0 || i === list.length - 1 ? Math.max(Date.now(), (list.at(-1)?.z ?? 0) + 1) : (list[i].z + list[i + 1].z) / 2;
   const block = { id: crypto.randomUUID(), page: -1, z, kind: 'block', text: '', ...fields };
   lastBlock = block.id;
-  showSide('book');
+  if (!stay) showSide('book');
   put(block);
   if (block.type === 'text' && !block.tag) unsaved.set(block.id, null); // not worth keeping until something is written
   else commit('Add to notebook', [{ id: block.id, before: null, after: block }]);
   refreshBook();
+  if (stay) return;
   const node = blockNodes.get(block.id).node;
   node.scrollIntoView({ block: 'nearest' });
   setTimeout(() => (node.querySelector('input.title:not([data-filled])') ?? node.querySelector('textarea'))?.focus({ preventScroll: true }));
 }
 
-async function addQuote(page, quads, quote, stops, card = {}) {
+async function addQuote(page, quads, quote, stops, card = {}, stay = false) {
   // Look up what the passage cites, but never keep anyone waiting for it.
   const refs = await Promise.race([citations.find(page, quads, quote).catch(() => []), new Promise((r) => setTimeout(r, 1500, []))]);
-  addBlock({ type: 'quote', quote, stops: stops.slice(), source: { page, quads }, ...(refs.length ? { refs } : {}), ...card });
+  addBlock({ type: 'quote', quote, stops: stops.slice(), source: { page, quads }, ...(refs.length ? { refs } : {}), ...card }, stay);
 }
 
 function quoteSelection(card) {
@@ -1069,6 +1237,20 @@ function quoteSelection(card) {
   getSelection().removeAllRanges();
   addQuote(found[0].page, found[0].quads, found.map((f) => f.text).join(' '), card ? [R.TAGS[card].color] : shownStops('text'),
     card ? { tag: card, ...(card === 'term' && found[0].text.length < 120 ? { title: found[0].text.replace(/[.,;:]$/, '') } : {}) } : {});
+}
+
+/** Comment on the selected words without coloring them. */
+function commentSelection() {
+  const found = readSelection();
+  if (!found.length || locked) return;
+  getSelection().removeAllRanges();
+  const mark = {
+    id: crypto.randomUUID(), page: found[0].page, z: Date.now(), kind: 'text', quiet: true, stops: ['#ffd54f'], opacity: 0.4,
+    quads: found[0].quads, text: found.map((f) => f.text).join(' '),
+  };
+  put(mark);
+  select(mark);
+  openNote(mark, true);
 }
 
 /** With the select tool, offer what can be done with the words that were just selected. */
@@ -1095,8 +1277,7 @@ for (const b of $('selBar').querySelectorAll('button')) {
   b.addEventListener('click', () => {
     $('selBar').hidden = true;
     if (b.dataset.sel === 'quote') { quoteSelection(); return; }
-    const [first] = highlightSelection();
-    if (first && b.dataset.sel === 'comment') { select(first); openNote(first); }
+    if (b.dataset.sel === 'comment') commentSelection(); else highlightSelection();
   });
 }
 
@@ -1345,8 +1526,11 @@ function refreshBook() {
 
 /** Scroll to where a quote came from and light it up for a moment. */
 function showSource(block) {
-  const { source: { page, quads }, stops = ['#ffe14d'] } = block;
   visit(block);
+  lightUp(block.source, block.stops);
+}
+
+function lightUp({ page, quads }, stops = ['#ffe14d'], ms = 2000) {
   if (page >= viewer.pagesCount) return;
   const [x, , , y] = R.bbox({ kind: 'text', quads });
   viewer.scrollPageIntoView({ pageNumber: page + 1, destArray: [null, { name: 'XYZ' }, Math.max(0, x - 80), y + 90, null] });
@@ -1356,8 +1540,9 @@ function showSource(block) {
     const glow = markNode({ id: 'glow', z: 0, kind: 'text', stops, opacity: 0.7, quads });
     glow.removeAttribute('data-id');
     glow.classList.add('glow');
+    glow.style.animationDuration = `${ms}ms`;
     overlay.underG.append(glow);
-    setTimeout(() => glow.remove(), 2000);
+    setTimeout(() => glow.remove(), ms);
   };
   light(20);
 }
@@ -1516,6 +1701,7 @@ function saidAs({ type, mark, text }) {
   if (isQuestion(mark, text)) return 'Asked';
   if (mark.tag) return { equation: 'Saved an equation', figure: 'Saved a figure', method: 'Noted a method', experiment: 'Had an experiment idea', term: 'Learned a term', reflection: 'Looked back' }[mark.tag];
   if (mark.kind === 'block') return { quote: 'Quoted', image: 'Added a picture', text: 'Wrote' }[mark.type];
+  if (mark.quiet) return 'Commented';
   return { text: 'Highlighted', note: 'Stuck a note', pen: 'Drew', marker: 'Marked' }[mark.kind];
 }
 
@@ -1586,14 +1772,33 @@ function goToAny(mark) {
   node?.animate([{ outline: '2px solid transparent' }, { outline: '2px solid #ff6bd6' }, { outline: '2px solid transparent' }], 1600);
 }
 
-let pendingGoto = null; // a mark the Research Library asked for, until the pages are there
+let pendingGoto = null; // what the Research Library asked for, until the pages are there: { id } or { spot }
 function followGoto() {
   if (!pendingGoto || !viewer.pdfDocument || !overlays.size) return;
-  const mark = marks.get(pendingGoto);
+  const { id, spot } = pendingGoto;
   pendingGoto = null;
+  if (spot) { lightUp(spot, ['#ffe14d'], 7000); return; }
+  const mark = marks.get(id);
   if (mark) goToAny(mark);
 }
 eventBus.on('pagerendered', () => followGoto());
+
+// ───────────────────────── Overview ─────────────────────────
+
+async function drawOverview() {
+  if (tab !== 'over' || $('side').hidden || overview || !viewer.pdfDocument) return;
+  const mine = overview = new Reading(viewer.pdfDocument, citations);
+  const wait = document.createElement('p');
+  wait.className = 'small';
+  wait.textContent = 'Reading…';
+  $('overview').replaceChildren(wait);
+  const found = await mine.overview().catch(() => ({ groups: [], data: [] }));
+  if (overview !== mine) return; // another file was loaded in the meantime
+  showOverview($('overview'), found, {
+    go: (place) => lightUp(place, undefined, 5000),
+    keep: locked ? undefined : ({ page, quads, text }, tag) => addQuote(page, quads, text, [tag ? R.TAGS[tag].color : '#ffe14d'], tag ? { tag } : {}, true),
+  });
+}
 
 // ───────────────────────── Side panel ─────────────────────────
 
@@ -1615,6 +1820,8 @@ function showSide(which) {
   $('notesTab').hidden = tab !== 'notes';
   $('shotsTab').hidden = tab !== 'shots';
   $('timeTab').hidden = tab !== 'time';
+  $('overTab').hidden = tab !== 'over';
+  drawOverview();
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', b.dataset.tab === tab);
   refreshTime();
   $('shotMarks').checked = prefs.shot.marks;
@@ -1695,6 +1902,7 @@ let editing = null; // the selected mark as it was before a slider started movin
 
 /** Change the look of the selected mark, or of the current tool when nothing is selected. */
 function restyle(change, done = true) {
+  if (selected?.quiet) return; // a hidden comment has no look of its own
   if (change.stops) {
     const kind = selected?.kind ?? inkTool;
     const was = selected ? selected.theme : prefs.paint[inkTool].theme;
@@ -1718,7 +1926,10 @@ function restyle(change, done = true) {
     }
     return;
   }
-  if (change.stops) prefs.paint[inkTool] = { stops: change.stops, theme: change.theme };
+  if (change.stops) {
+    const old = prefs.paint[inkTool];
+    prefs.paint[inkTool] = { stops: change.stops, theme: change.theme, ...(inkTool === 'note' && change.theme ? { plain: old.theme ? old.plain : old.stops } : {}) };
+  }
   if (change.opacity) prefs.opacity[inkTool] = change.opacity;
   if (change.size && prefs.size[inkTool]) prefs.size[inkTool] = change.size;
   // Choosing a color means you want to draw with it.
@@ -2020,6 +2231,7 @@ addEventListener('keydown', (e) => {
   else if (key === 'c') $('current').click();
   else if (key === 's') $('themesToggle').click();
   else if (key === 'b') $('sideToggle').click();
+  else if (key === 'm') toggleComments();
   else if (key === 'd') { prefs.pages = prefs.pages === 'dark' ? 'white' : 'dark'; applyLook(); savePrefs(); }
   else if (key === 'enter' && selected && !e.target.matches('button')) openNote(selected);
   else if (key === 'delete' || key === 'backspace') deleteSelected();
@@ -2045,6 +2257,7 @@ addEventListener('message', async ({ data: msg }) => {
         prefs[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...prefs[k], ...v } : v;
       }
       if (['eraser', 'note', 'snip'].includes(prefs.tool)) prefs.tool = 'select'; // start with a tool that a stray click can't hurt
+      cleanNotes();
       for (const p of Object.values(prefs.paint)) if (p.theme && !Object.hasOwn(R.THEMES, p.theme)) delete p.theme;
       applyLook();
       refreshMine();
@@ -2082,7 +2295,7 @@ addEventListener('message', async ({ data: msg }) => {
     }
     if (reselect && marks.has(reselect)) select(marks.get(reselect));
   } else if (msg.type === 'goto') {
-    pendingGoto = msg.id;
+    pendingGoto = msg;
     followGoto();
   }
 });

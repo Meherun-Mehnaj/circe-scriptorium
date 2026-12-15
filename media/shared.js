@@ -7,6 +7,7 @@
 //     quads: [[TL, TR, BR, BL], ...], text,      (text)
 //     shape, size, points: [[x, y]], layout,     (note: shape name, side length, center, fitted text)
 //     comment }                                  (any kind, optional; on a note, what it says)
+//     quiet: true                                (text: only carries a comment, drawn while comments are shown)
 // The notebook beside the PDF is made of marks too, so that undo, saving and split view treat it
 // the same way:
 //   { id, page: -1, z, kind: 'block', type: 'quote' | 'text' | 'image' | 'sticker', text,
@@ -400,6 +401,7 @@
       out.quads = m.quads.map((q) => (Array.isArray(q) && q.length === 4 ? q.map(pt) : [null]));
       if (out.quads.some((q) => q.includes(null))) return null;
       out.text = typeof m.text === 'string' ? m.text.slice(0, 20000) : '';
+      if (m.quiet === true) out.quiet = true;
     } else {
       if (!Array.isArray(m.points) || !m.points.length) return null;
       out.points = m.points.map(pt);

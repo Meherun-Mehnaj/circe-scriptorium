@@ -112,3 +112,29 @@ button.dot:hover:not(:disabled) { background: #ff6bd6; transform: scale(1.2); }
   width: 100%; resize: vertical; font: inherit; font-weight: 400; font-size: 13px; line-height: 1.5; padding: 8px; border-radius: 6px;
   color: var(--vscode-input-foreground, inherit); background: var(--vscode-input-background, rgba(128, 128, 128, .15)); border: 1px solid var(--vscode-input-border, var(--line));
 }
+
+/* Side panel of the map */
+#mapRow { flex: 1; min-height: 0; display: flex; }
+#canvas { min-width: 0; }
+#panel { position: relative; flex: none; width: 360px; max-width: 48%; overflow: auto; padding: 12px 14px 24px; border-left: 1px solid var(--line); background: var(--vscode-sideBar-background, #252526); }
+#panelClose { position: sticky; top: 0; float: right; font-size: 15px; padding: 2px 8px; background: var(--vscode-sideBar-background, #252526); }
+#panel h3, .solver h3 { margin: 2px 0 4px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+#panel .rel { color: #ff6bd6; }
+.ways { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; }
+.ways span { font-size: 11px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); }
+.suggest, .more { border-color: var(--line); margin: 0 0 8px; }
+.say.entry .said { font-size: 12px; opacity: .8; }
+#linkWhere { width: 100%; margin-bottom: 8px; background: #ff6bd6; color: #2a1024; font-weight: 600; }
+#linkWhere:hover { background: #ff8fe0; }
+
+/* Gaps */
+#gapList { flex: 1; min-height: 0; overflow: auto; padding: 14px 12px 40px; }
+#gapList:empty::before { content: attr(data-empty); display: block; max-width: 520px; margin: 40px auto; text-align: center; opacity: .8; font-size: 13px; line-height: 1.6; }
+.solver { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; max-width: 1200px; margin: 0 0 14px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--vscode-editorWidget-background, #252526); }
+.solver h3 { grid-column: 1 / -1; }
+.gap header { display: flex; align-items: baseline; gap: 8px; }
+.gap header strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gap header button { flex: none; font-size: 11px; padding: 2px 6px; opacity: .7; }
+.gap { margin-bottom: 8px; }
+.gap header { margin-bottom: 4px; }
+@media (max-width: 640px) { .solver { grid-template-columns: 1fr; } }

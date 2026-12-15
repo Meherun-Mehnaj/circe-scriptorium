@@ -17,7 +17,7 @@ source = pkg["repository"]["url"]
 web = source.removesuffix(".git")
 
 # Name in the package -> file.
-files = {n: root / n for n in ("package.json", "extension.js", "README.md", "icon.png")}
+files = {n: root / n for n in ("package.json", "extension.js", "README.md", "CHANGELOG.md", "icon.png")}
 files["LICENSE.txt"] = root / "LICENSE"
 files |= {p.relative_to(root).as_posix(): p for d in ("lib", "media") for p in sorted((root / d).rglob("*")) if p.is_file()}
 
@@ -42,6 +42,7 @@ properties = {
 assets = {
     "Code.Manifest": "package.json",
     "Services.Content.Details": "README.md",
+    "Services.Content.Changelog": "CHANGELOG.md",
     "Services.Content.License": "LICENSE.txt",
     "Services.Icons.Default": "icon.png",
 }

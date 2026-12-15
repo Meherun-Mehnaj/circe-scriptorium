@@ -5,8 +5,8 @@
   --accent: var(--vscode-focusBorder, #4da3ff);
 }
 /* Not on everything: pdf.js sizes its page elements as content-box. */
-:is(#toolbar, #palette, #themes, #look, #findbar, #side, #noteEdit, #actions, #selBar, #refs, #tip, #snipBox, #brush),
-:is(#toolbar, #palette, #themes, #look, #findbar, #side, #noteEdit, #actions, #selBar, #refs) * { box-sizing: border-box; }
+:is(#toolbar, #palette, #themes, #look, #findbar, #side, #margin, #noteEdit, #actions, #selBar, #refs, #tip, #toast, #snipBox, #brush),
+:is(#toolbar, #palette, #themes, #look, #findbar, #side, #margin, #noteEdit, #actions, #selBar, #refs) * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
@@ -46,7 +46,7 @@ output { font-variant-numeric: tabular-nums; display: inline-block; }
 .sliders output { width: 34px; }
 #toolbar button { padding: 4px; min-width: 28px; height: 28px; font-size: 15px; line-height: 1; }
 #toolbar svg { width: 18px; height: 18px; display: block; }
-:is(#tools button, #themesToggle)[aria-pressed=true] {
+:is(#tools button, #themesToggle, #commentsToggle)[aria-pressed=true] {
   border-color: transparent;
   background: linear-gradient(var(--vscode-sideBar-background, #252526), var(--vscode-sideBar-background, #252526)) padding-box, var(--rainbow) border-box;
   border-width: 2px; padding: 3px;
@@ -315,3 +315,47 @@ select {
 #timeTab .row button { border-color: var(--line); }
 .moment del { opacity: .6; }
 .moment.visit { opacity: .75; }
+
+/* Optional stickers on a note */
+#noteStickersToggle { border-color: var(--line); padding: 2px 8px; margin: 0 0 8px 4px; font-size: 11px; }
+#noteStickers { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 8px; }
+#noteStickers button { padding: 3px; min-width: 30px; min-height: 30px; display: grid; place-items: center; font-size: 11px; }
+#noteStickers button[aria-pressed=true] { border-color: var(--accent); background: var(--hover); }
+
+/* Comments beside the page */
+#toolbar #commentsToggle { display: inline-flex; align-items: center; gap: 4px; }
+#commentCount { font-size: 11px; font-variant-numeric: tabular-nums; }
+#commentCount:empty { display: none; }
+#margin { position: relative; flex: none; width: 230px; max-width: 34%; overflow: hidden; }
+#margin::before { content: attr(data-empty); position: absolute; inset: 14px 14px auto 8px; opacity: .75; line-height: 1.5; }
+#comments { position: absolute; inset: 0 10px auto 4px; }
+#comments .item {
+  position: absolute; left: 0; width: 100%; border-radius: 8px;
+  background: var(--vscode-editorWidget-background, #252526); transition: top .15s;
+}
+#comments .item:hover { background: linear-gradient(var(--hover), var(--hover)), var(--vscode-editorWidget-background, #252526); }
+#comments .item.active { border-color: var(--accent); z-index: 1; }
+#comments .quote { -webkit-line-clamp: 2; font-size: 11px; }
+#comments .item:not(.active) .comment { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { #comments .item { transition: none; } }
+#toast {
+  position: fixed; z-index: 11; bottom: 22px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; pointer-events: none;
+  background: var(--vscode-editorWidget-background, #252526); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0, 0, 0, .35);
+}
+
+/* Sentences picked from a paper */
+.say { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; padding: 7px 10px; margin: 0 0 6px; border-color: var(--line); border-radius: 8px; line-height: 1.5; font-size: 13px; overflow-wrap: anywhere; }
+.say .said { font-weight: 400; }
+.say mark { background: #ffe14d; color: #1d1a10; border-radius: 3px; padding: 0 2px; }
+.say em { font-style: normal; border-bottom: 2px solid #ff6bd6; }
+:is(#panel, .solver, #overview) h4 { margin: 14px 0 6px; font-size: 12px; }
+.small { font-size: 12px; opacity: .75; line-height: 1.5; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chips button { border-color: var(--line); border-radius: 99px; padding: 2px 9px; font-size: 12px; }
+.found { margin-bottom: 8px; }
+.found .say { margin-bottom: 0; }
+.found .keep { font-size: 11px; padding: 2px 8px; opacity: .8; }
+#overview { overflow: auto; flex: 1; min-height: 0; padding: 0 2px 24px; }
+#overview h4:first-child { margin-top: 2px; }
+.tabs { flex-wrap: wrap; }
+.tabs button { padding: 4px 7px; white-space: nowrap; }
