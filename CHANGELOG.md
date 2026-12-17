@@ -1,5 +1,9 @@
 # What's new
 
+## 1.2.2
+
+- The Circe page now shows it in action: drawing and sticky notes, the notebook, and the Research Library. Nothing changed in the extension itself.
+
 ## 1.2.1
 
 - Put the toolbar away with the small arrow under it, or press `U`. Click the arrow again to bring it back.

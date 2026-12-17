@@ -2,7 +2,7 @@
   "name": "circe",
   "displayName": "Circe",
   "description": "Draw on, highlight and take notes on PDFs in any color, gradient, rainbow or theme, with a notebook beside the page. See where and how your papers cite each other, and which one solves another's gaps. Every mark and note is saved into the PDF itself.",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "publisher": "meherun-mehnaj",
   "author": { "name": "Meherun Mehnaj" },
   "license": "SEE LICENSE IN LICENSE.txt",
