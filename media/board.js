@@ -70,6 +70,7 @@ function draw() {
   for (const id of ['map', 'gaps', 'cards', 'compare']) $(id).hidden = id !== state.view;
   ({ map: drawMap, gaps: drawGaps, cards: drawCards, compare: drawCompare })[state.view]();
 }
+$('fromLink').addEventListener('click', () => vscode.postMessage({ type: 'addPaper' }));
 for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => { closeLink(); keep({ view: b.dataset.view }); draw(); });
 
 function fillPapers(select, first, keys = [...papers.keys()]) {

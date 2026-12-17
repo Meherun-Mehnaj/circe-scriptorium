@@ -1,5 +1,22 @@
 # What's new
 
+## 1.4.0
+
+**Text on the page**
+- Press `W`, or the T button, click anywhere on the page and type. The words go right onto the page, without a note around them. Click somewhere else or press `Esc` when you're done.
+- Any color or gradient, and any size. Click the text to move, resize or turn it, and click it again to change the words.
+- It is saved as ordinary PDF text, so other PDF readers show it too.
+
+**Sticky notes you can handle**
+- Drag a note to move it. This now works with the highlighter and the notebook tool too, not only with Select.
+- Drag a corner to make a note bigger or smaller, and the round knob to turn it. Hold `Shift` to turn in steps. Drawings have the same handles.
+- The note tool puts down one note and then goes back to Select, so the next click doesn't leave another one.
+
+**Add a paper from a link**
+- Paste an arXiv link, a DOI, the page of a paper or a link to a PDF, and Circe downloads it into your folder, with a tidy name. Use **+ Paper from a link** in the Research Library, or press `F1` and run **Circe: Add a Paper from a Link**.
+- When a publisher doesn't give out the PDF, Circe looks for an open copy, and tells you if it used one.
+- If you have the paper already, Circe opens that one instead.
+
 ## 1.3.0
 
 **Cite while you write**

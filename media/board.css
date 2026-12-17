@@ -5,6 +5,7 @@
 #bar nav { display: flex; gap: 4px; }
 #bar nav button { font-size: 13px; padding: 5px 12px; }
 #bar [aria-selected=true] { background: var(--hover); font-weight: 600; }
+#fromLink { flex: none; margin-left: auto; order: 1; border-color: var(--line); }
 #status { opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .strip { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .strip > button { border-color: var(--line); }

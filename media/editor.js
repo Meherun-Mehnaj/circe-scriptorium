@@ -63,9 +63,9 @@ function hexToHsv(hex) {
 
 const prefs = {
   tool: 'text',
-  paint: { pen: { stops: GRADIENTS.Rainbow }, marker: { stops: ['#ffe14d'] }, text: { stops: ['#ffe14d'] }, note: { stops: ['#fff08a'] } },
-  size: { pen: 2.5, marker: 14, note: 110 },
-  opacity: { pen: 1, marker: 0.5, text: 0.5, note: 1 },
+  paint: { pen: { stops: GRADIENTS.Rainbow }, marker: { stops: ['#ffe14d'] }, text: { stops: ['#ffe14d'] }, note: { stops: ['#fff08a'] }, words: { stops: ['#1d1d1f'] } },
+  size: { pen: 2.5, marker: 14, note: 110, words: 14 },
+  opacity: { pen: 1, marker: 0.5, text: 0.5, note: 1, words: 1 },
   shape: 'sticky',
   sideWidth: 340,
   ui: 'auto',
@@ -79,6 +79,7 @@ const prefs = {
 };
 let mixed = '#ff6bd6'; // the color in the mixer
 let inkTool = 'text'; // last tool that has a color; the palette edits this one
+let drawTool = 'text'; // the same, but never one that puts down a single mark
 const marks = new Map();
 const overlays = new Map(); // page index -> overlay
 let selected = null;
@@ -88,8 +89,13 @@ let note = null; // while the note editor is open: { id, before: the mark as VS 
 /** Text that only carries a comment is drawn while comments are shown, or while it is being worked on. */
 const shown = (m) => !m.quiet || prefs.comments || selected?.id === m.id || note?.id === m.id;
 
-const THEME_OPACITY = { pen: 1, marker: 0.9, text: 0.5, note: 1 };
-const PLAIN_OPACITY = { pen: 1, marker: 0.5, text: 0.5, note: 1 };
+const THEME_OPACITY = { pen: 1, marker: 0.9, text: 0.5, note: 1, words: 1 };
+const PLAIN_OPACITY = { pen: 1, marker: 0.5, text: 0.5, note: 1, words: 1 };
+
+/** Sticky notes and typed text: what they say is on the page itself, not in a comment about it. */
+const speaks = (m) => m?.kind === 'note' || m?.kind === 'words';
+/** Is this text being typed on the page right now? Then the box it is typed in stands in for it. */
+const beingTyped = (m) => m.kind === 'words' && note?.id === m.id;
 
 const savePrefs = debounce(() => vscode.postMessage({ type: 'prefs', prefs }), 300);
 function debounce(fn, ms) {
@@ -230,6 +236,7 @@ class Overlay {
   draw(mark) {
     if (!shown(mark)) { this.erase(mark.id); return; }
     const node = markNode(mark, prefs.pages === 'dark');
+    if (beingTyped(mark)) node.style.display = 'none';
     const old = this.nodes.get(mark.id);
     if (old) {
       old.replaceWith(node);
@@ -241,7 +248,7 @@ class Overlay {
     this.nodes.set(mark.id, node);
     this.badges.get(mark.id)?.remove();
     this.badges.delete(mark.id);
-    if (prefs.comments && mark.comment && mark.kind !== 'note') {
+    if (prefs.comments && mark.comment && !speaks(mark)) {
       const [, , x, y] = R.bbox(mark);
       const badge = el('g', { class: 'badge', transform: `translate(${x} ${y})` });
       badge.append(el('circle', { r: 4.5, fill: mark.stops[0] }), el('circle', { r: 1.6, class: 'dot' }));
@@ -260,9 +267,21 @@ class Overlay {
   outline(mark) {
     this.box?.remove();
     this.box = null;
-    if (!mark) return;
-    const [x0, y0, x1, y1] = R.bbox(mark);
-    this.box = el('rect', { class: 'outline', x: x0 - 3, y: y0 - 3, width: x1 - x0 + 6, height: y1 - y0 + 6, rx: 2 });
+    if (!mark || beingTyped(mark)) return;
+    this.box = el('g', {});
+    const grips = gripsOf(mark);
+    if (grips) {
+      const r = 5.5 / this.scale;
+      this.box.append(
+        el('path', { class: 'outline', d: `M${grips.corners.map((p) => p.join(' ')).join('L')}Z` }),
+        el('path', { class: 'stem', d: `M${grips.stem.join(' ')}L${grips.knob.join(' ')}` }),
+        ...grips.corners.map(([cx, cy]) => el('circle', { class: 'grip', cx, cy, r })),
+        el('circle', { class: 'grip knob', cx: grips.knob[0], cy: grips.knob[1], r: r * 1.15 }),
+      );
+    } else {
+      const [x0, y0, x1, y1] = R.bbox(mark);
+      this.box.append(el('rect', { class: 'outline', x: x0 - 3, y: y0 - 3, width: x1 - x0 + 6, height: y1 - y0 + 6, rx: 2 }));
+    }
     this.overG.append(this.box);
   }
 }
@@ -273,11 +292,105 @@ function el(tag, attrs) {
   return node;
 }
 
+// ───────────────────────── Resizing and turning ─────────────────────────
+
+const turned = ([x, y], a, [cx, cy] = [0, 0]) => [cx + (x - cx) * Math.cos(a) - (y - cy) * Math.sin(a), cy + (x - cx) * Math.sin(a) + (y - cy) * Math.cos(a)];
+const radians = (deg) => ((deg || 0) * Math.PI) / 180;
+
+/** The box around a note or drawing, turned as it is: { center, half: [w, h], angle }. Null for what can't be resized. */
+function frameOf(mark) {
+  if (mark.kind === 'note') return { center: mark.points[0], half: [mark.size / 2, mark.size / 2], angle: radians(mark.tilt) };
+  if (mark.kind === 'words') {
+    const [w, h] = R.wordsSize(mark);
+    return { center: R.wordsAt(mark, w / 2, h / 2), half: [w / 2, h / 2], angle: radians(mark.tilt) };
+  }
+  if (mark.kind === 'text' || mark.points.length < 2) return null;
+  const [x0, y0, x1, y1] = R.bbox(mark);
+  const { rotation } = overlays.get(mark.page).viewport;
+  const half = [(x1 - x0) / 2, (y1 - y0) / 2];
+  return { center: [(x0 + x1) / 2, (y0 + y1) / 2], half: rotation % 180 ? half.reverse() : half, angle: radians(rotation) };
+}
+
+/** Where a mark can be taken hold of, in PDF coordinates: its corners, and a knob above it to turn it. */
+function gripsOf(mark, pad = 3) {
+  const overlay = overlays.get(mark.page);
+  const frame = !locked && overlay && frameOf(mark);
+  if (!frame) return null;
+  const { center, half: [w, h], angle } = frame;
+  const at = (x, y) => turned([center[0] + x, center[1] + y], angle, center);
+  const corners = [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => at(x * (w + pad), y * (h + pad)));
+  const reach = h + pad + 24 / overlay.scale;
+  const { width, height } = overlay.viewport;
+  const fits = (p) => { const [x, y] = overlay.viewport.convertToViewportPoint(...p); return x > 5 && y > 5 && x < width - 5 && y < height - 5; };
+  const side = fits(at(0, reach)) || !fits(at(0, -reach)) ? 1 : -1; // below the mark when it is at the top of the page
+  return { ...frame, corners, stem: at(0, side * (h + pad)), knob: at(0, side * reach), side };
+}
+
+/** What the pointer would take hold of on the selected mark: { type: 'turn' } or { type: 'resize', corner }. */
+function gripAt(x, y) {
+  const grips = selected && shown(selected) && MOVERS.includes(prefs.tool) && gripsOf(selected);
+  if (!grips) return null;
+  const overlay = overlays.get(selected.page);
+  const r = overlay.over.getBoundingClientRect();
+  const away = (p) => { const [px, py] = overlay.viewport.convertToViewportPoint(...p); return Math.hypot(r.left + px * overlay.scale - x, r.top + py * overlay.scale - y); };
+  if (away(grips.knob) < 12) return { type: 'turn' };
+  const corner = grips.corners.findIndex((p) => away(p) < 10);
+  return corner < 0 ? null : { type: 'resize', corner };
+}
+
+/** The mark as it would be with the pointer at `p`. */
+function reshaped(g, p, shift) {
+  const { mark, frame } = g;
+  if (g.type === 'turn') {
+    const angle = (q) => Math.atan2(q[1] - frame.center[1], q[0] - frame.center[0]);
+    let by = ((angle(p) - angle(g.start)) * 180) / Math.PI;
+    const upright = speaks(mark) ? (mark.tilt || 0) - g.overlay.viewport.rotation : 0;
+    const to = R.turn(upright + by);
+    const straight = Math.round(to / 90) * 90;
+    if (shift) by = Math.round(to / 15) * 15 - upright;
+    else if (Math.abs(to - straight) < 3) by = straight - upright; // easy to set straight again
+    return { ...mark, tilt: R.turn((mark.tilt || 0) + by), ...(mark.kind === 'note' ? {} : { points: mark.points.map((q) => turned(q, radians(by), frame.center).map(round)) }) };
+  }
+  // The opposite corner stays where it is.
+  const [corner, anchor] = [g.corners[g.corner], g.corners[(g.corner + 2) % 4]];
+  const across = [corner[0] - anchor[0], corner[1] - anchor[1]];
+  const to = [p[0] - g.start[0] + across[0], p[1] - g.start[1] + across[1]];
+  let k = (to[0] * across[0] + to[1] * across[1]) / (across[0] ** 2 + across[1] ** 2);
+  const [lo, hi] = speaks(mark) ? SIZES[mark.kind].map((s) => s / mark.size) : [8 / Math.max(...frame.half) / 2, 12];
+  k = clamp(k, Math.min(lo, 1), Math.max(hi, 1));
+  const after = { ...mark, points: mark.points.map((q) => q.map((v, i) => round(anchor[i] + k * (v - anchor[i])))), ...(speaks(mark) ? { size: round(mark.size * k) } : {}) };
+  return mark.kind === 'note' ? fitNote(after) : after; // typed text keeps its lines
+}
+
+/** Show with the pointer what a press would do. */
+function showGrip(e) {
+  const grip = gripAt(e.clientX, e.clientY);
+  let cursor = '';
+  if (grip?.type === 'turn') cursor = 'turn';
+  else if (grip) {
+    const { corners, center } = gripsOf(selected);
+    const { viewport } = overlays.get(selected.page);
+    const [a, b] = [viewport.convertToViewportPoint(...corners[grip.corner]), viewport.convertToViewportPoint(...center)];
+    cursor = ['ew', 'nwse', 'ns', 'nesw'][((Math.round(Math.atan2(a[1] - b[1], a[0] - b[0]) / (Math.PI / 4)) % 4) + 4) % 4];
+  } else if (!locked && MOVERS.includes(prefs.tool)) {
+    const page = pageAt(e.target);
+    const overlay = overlays.get(page);
+    const at = overlay?.toPdf(e.clientX, e.clientY);
+    const over = overlay && topMarkAt(page, at, 2 / overlay.scale);
+    if (prefs.tool === 'words') cursor = ''; // a click types
+    else if (speaks(over) || (over && over.id === selected?.id && over.kind !== 'text')) cursor = 'move';
+  }
+  if (container.dataset.grip !== cursor) container.dataset.grip = cursor;
+}
+
 let gradients = 0; // previews and the page can show the same mark at once, so ids must differ
+
+/** Pens and text too dark to see on a dark page are shown light there. */
+const lightened = (color) => (Math.max(...R.hexToRgb(color)) < 70 ? '#e8e6e3' : color);
 
 /** With `onDark`, pens too dark to see on a dark page are shown light. The mark itself stays as it is. */
 function markNode(mark, onDark = false) {
-  const visible = (color) => (onDark && Math.max(...R.hexToRgb(color)) < 70 ? '#e8e6e3' : color);
+  const visible = (color) => (onDark ? lightened(color) : color);
   const g = el('g', { opacity: mark.opacity, 'data-z': mark.z, 'data-id': mark.id, ...(mark.theme ? { class: 'themed' } : {}) });
   const path = (pts) => 'M' + pts.map((p) => `${round(p[0])} ${round(p[1])}`).join('L');
   if (mark.kind === 'text') {
@@ -291,7 +404,7 @@ function markNode(mark, onDark = false) {
       fill = `url(#${id})`;
     }
     g.append(el('path', { d: mark.quads.map((q) => path(q) + 'Z').join(''), fill }));
-  } else if (mark.kind !== 'note') {
+  } else if (!speaks(mark)) {
     for (const { color, pts } of R.strokePieces(mark)) {
       g.append(el('path', {
         d: path(pts), stroke: visible(color), 'stroke-width': mark.size,
@@ -300,9 +413,10 @@ function markNode(mark, onDark = false) {
     }
   }
   let paint = mark.stops[0];
-  if (mark.kind === 'note' && mark.stops.length > 1) {
+  if (speaks(mark) && mark.stops.length > 1) {
     const id = `grad-${++gradients}`;
-    const grad = el('linearGradient', { id, gradientUnits: 'userSpaceOnUse', x1: -50, y1: 0, x2: 50, y2: 0 });
+    const [x1, x2] = mark.kind === 'words' ? [0, (R.wordsSize(mark)[0] / mark.size) * 100] : [-50, 50];
+    const grad = el('linearGradient', { id, gradientUnits: 'userSpaceOnUse', x1, y1: 0, x2, y2: 0 });
     mark.stops.forEach((c, i) => grad.append(el('stop', { offset: i / (mark.stops.length - 1), 'stop-color': c })));
     g.append(grad);
     paint = `url(#${id})`;
@@ -311,7 +425,7 @@ function markNode(mark, onDark = false) {
     const sticker = el('g', { transform: `matrix(${matrix.map((n) => n.toFixed(5)).join(' ')})`, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
     for (const s of shapes) sticker.append(el('path', { d: s.d, fill: s.fill === 'paint' ? paint : s.fill || 'none', ...(s.stroke ? { stroke: s.stroke, 'stroke-width': s.w } : {}) }));
     for (const t of text) {
-      const node = el('text', { x: t.x, y: t.y, 'font-size': fs, 'font-family': 'Helvetica, Arial, sans-serif', 'text-anchor': 'middle', fill: ink });
+      const node = el('text', { x: t.x, y: t.y, 'font-size': fs, 'font-family': 'Helvetica, Arial, sans-serif', 'text-anchor': 'middle', style: 'font-kerning: none; white-space: pre', fill: ink === 'paint' ? paint : mark.kind === 'words' ? visible(ink) : ink });
       node.textContent = t.text;
       sticker.append(node);
     }
@@ -413,6 +527,7 @@ function mergeLines(rects) {
 // ───────────────────────── Pointer ─────────────────────────
 
 let gesture = null;
+const MOVERS = ['select', 'note', 'words', 'text', 'quote']; // tools that let you take hold of a note
 
 const pageAt = (target) => {
   const div = target.closest?.('.page');
@@ -435,6 +550,16 @@ container.addEventListener('pointerdown', (e) => {
   closeNote();
   $('tip').hidden = $('selBar').hidden = $('refs').hidden = true;
   if (e.button !== 0 || gesture) return;
+  const grip = gripAt(e.clientX, e.clientY);
+  if (grip) {
+    const overlay = overlays.get(selected.page);
+    gesture = { ...grip, overlay, page: selected.page, start: overlay.toPdf(e.clientX, e.clientY), mark: selected, frame: frameOf(selected), corners: gripsOf(selected, 0).corners };
+    container.dataset.grip = grip.type === 'turn' ? 'turning' : container.dataset.grip;
+    e.preventDefault();
+    container.focus({ preventScroll: true });
+    container.setPointerCapture(e.pointerId);
+    return;
+  }
   const page = pageAt(e.target) ?? (prefs.tool === 'snip' ? pageBeside(e) : undefined);
   if (page === undefined) return;
   const overlay = overlays.get(page);
@@ -442,13 +567,21 @@ container.addEventListener('pointerdown', (e) => {
   const base = { page, overlay, start: at, x: e.clientX, y: e.clientY };
 
   // Notes can be picked up and dragged straight away.
-  const under = (prefs.tool === 'note' || prefs.tool === 'select') && !locked ? topMarkAt(page, at, 2 / overlay.scale) : null;
-  if (under?.kind === 'note') select(under);
+  const under = MOVERS.includes(prefs.tool) && !locked ? topMarkAt(page, at, 2 / overlay.scale) : null;
+  const again = !!under && under.id === selected?.id;
+  if (speaks(under)) select(under);
+  else if (selected && (prefs.tool === 'text' || prefs.tool === 'quote')) select(null);
 
-  if (prefs.tool === 'note' && under?.kind !== 'note') {
+  if (prefs.tool === 'words' && under?.kind === 'words') {
+    e.preventDefault();
+    openNote(under);
+    return;
+  }
+  const add = { note: addNote, words: addWords }[prefs.tool];
+  if (add && under?.kind !== prefs.tool) {
     e.preventDefault();
     if (wasEditing) container.focus({ preventScroll: true }); // that click just closed the last note
-    else if (!locked) addNote(page, overlay, at);
+    else if (!locked) add(page, overlay, at);
     return;
   }
   if (prefs.tool === 'snip') {
@@ -464,9 +597,9 @@ container.addEventListener('pointerdown', (e) => {
     if (locked) return;
     gesture = { ...base, type: 'erase', gone: [], last: at };
     eraseAlong(gesture, at);
-  } else if ((prefs.tool === 'select' || prefs.tool === 'note') && selected?.page === page && selected.kind !== 'text' && !locked
+  } else if (MOVERS.includes(prefs.tool) && selected?.page === page && selected.kind !== 'text' && !locked
       && R.hit(selected, at[0], at[1], 5 / overlay.scale)) {
-    gesture = { ...base, type: 'move' };
+    gesture = { ...base, type: 'move', again };
   } else {
     gesture = { ...base, type: 'click' }; // let the browser select text; a plain click picks a mark
     return;
@@ -478,7 +611,8 @@ container.addEventListener('pointerdown', (e) => {
 
 container.addEventListener('pointermove', (e) => {
   moveBrush(e);
-  if (!gesture) { hoverComment(e); return; }
+  if (gesture && e.pointerType === 'mouse' && !e.buttons) endGesture(e, false); // let go where nobody told us
+  if (!gesture) { hoverComment(e); showGrip(e); return; }
   const { overlay } = gesture;
   if (gesture.type === 'draw') {
     const pts = gesture.mark.points;
@@ -504,6 +638,15 @@ container.addEventListener('pointermove', (e) => {
     selectByHand(gesture, e);
   } else if (gesture.type === 'snip') {
     showSnip(snipRect(gesture, e));
+  } else if (gesture.type === 'resize' || gesture.type === 'turn') {
+    $('actions').hidden = true;
+    gesture.after = reshaped(gesture, overlay.toPdf(e.clientX, e.clientY), e.shiftKey);
+    gesture.queued ||= requestAnimationFrame(() => {
+      if (!gesture?.after) return;
+      gesture.queued = 0;
+      overlay.draw(gesture.after);
+      overlay.outline(gesture.after);
+    });
   } else if (gesture.type === 'move') {
     $('actions').hidden = true;
     const p = overlay.toPdf(e.clientX, e.clientY);
@@ -574,6 +717,7 @@ function caretNear(boxes, x, y, reach) {
   return { node, offset: x - edge(lo) < edge(hi) - x ? lo : hi };
 }
 
+addEventListener('pointerdown', (e) => { if (gesture && e.pointerType === 'mouse') endGesture(e, false); }, true); // a drag whose end was missed
 container.addEventListener('pointerup', (e) => endGesture(e, false));
 container.addEventListener('pointercancel', (e) => endGesture(e, true));
 
@@ -594,6 +738,13 @@ function endGesture(e, cancelled) {
     showSnip(null);
     const r = snipRect(g, e);
     if (!cancelled && r.width > 5 && r.height > 5) takeShot(g.page, r);
+  } else if (g.type === 'resize' || g.type === 'turn') {
+    if (g.queued) cancelAnimationFrame(g.queued);
+    container.dataset.grip = '';
+    const after = cancelled ? null : g.after;
+    put(after ?? g.mark);
+    select(after ?? g.mark);
+    if (after) commit(g.type === 'turn' ? 'Turn' : 'Resize', [{ id: after.id, before: g.mark, after }]);
   } else if (g.type === 'move') {
     const d = cancelled ? null : g.delta;
     if (d && Math.hypot(...d) > 0.2) {
@@ -605,7 +756,7 @@ function endGesture(e, cancelled) {
     } else {
       put(selected);
       select(selected);
-      if (opensOnClick(selected)) openNote(selected);
+      if (opensOnClick(selected) || (g.again && selected.kind === 'words')) openNote(selected); // text opens on the second click
     }
   } else if (g.type === 'click') {
     const still = Math.hypot(e.clientX - g.x, e.clientY - g.y) < 4;
@@ -645,12 +796,12 @@ function eraseAlong(g, to) {
   g.last = to;
 }
 
-const opensOnClick = (m) => m.kind === 'note' || (!!m.comment && (prefs.comments || m.quiet));
+const opensOnClick = (m) => m.kind === 'note' || (!!m.comment && m.kind !== 'words' && (prefs.comments || m.quiet));
 
-/** Draw a mark that only carries a comment again, because it may have to appear or disappear. */
+/** Draw a mark that only carries a comment, or typed text, again: it may have to appear or disappear. */
 function redrawQuiet(id) {
   const m = marks.get(id);
-  if (m?.quiet) overlays.get(m.page)?.draw(m);
+  if (m?.quiet || m?.kind === 'words') overlays.get(m.page)?.draw(m);
 }
 
 function select(mark) {
@@ -696,8 +847,9 @@ function placeNear(popup, mark) {
   const area = container.getBoundingClientRect();
   if (!box || box.bottom < area.top || box.top > area.bottom) return false;
   popup.hidden = false;
-  const below = box.bottom + 8;
-  const top = below + popup.offsetHeight < innerHeight ? below : box.top - popup.offsetHeight - 8;
+  const side = gripsOf(mark)?.side; // leave its handles free
+  const below = box.bottom + (side ? (side < 0 ? 42 : 14) : 8);
+  const top = below + popup.offsetHeight < innerHeight ? below : box.top - popup.offsetHeight - (side ? (side > 0 ? 42 : 14) : 8);
   popup.style.top = `${clamp(top, area.top + 4, Math.max(area.top + 4, innerHeight - popup.offsetHeight - 4))}px`;
   popup.style.left = `${clamp(box.left, 8, Math.max(8, area.right - popup.offsetWidth - 20))}px`;
   return true;
@@ -708,7 +860,7 @@ function placeActions() {
   if (!show) $('actions').hidden = true;
   $('actQuote').hidden = $('actCite').hidden = selected?.kind !== 'text';
   offerRefs();
-  if (show) $('actComment').textContent = selected.kind === 'note' ? 'Edit note' : selected.comment ? 'Edit comment' : 'Comment';
+  if (show) $('actComment').textContent = selected.kind === 'note' ? 'Edit note' : selected.kind === 'words' ? 'Edit text' : selected.comment ? 'Edit comment' : 'Comment';
 }
 $('actComment').addEventListener('click', () => openNote(selected));
 $('actDelete').addEventListener('click', deleteSelected);
@@ -721,8 +873,21 @@ const measure = (s) => {
   ruler.fontKerning = 'none'; // PDF text has none either
   return ruler.measureText(s).width / 100;
 };
-/** Wrap a note's text again after its words, shape or size changed. */
-const fitNote = (mark) => (mark.kind === 'note' ? { ...mark, layout: R.layoutNote(mark, measure) } : mark);
+/** Wrap the text of a note, or text typed on the page, again after its words, shape or size changed. */
+function fitNote(mark) {
+  if (mark.kind === 'note') return { ...mark, layout: R.layoutNote(mark, measure) };
+  if (mark.kind === 'words') return { ...mark, layout: R.layoutWords(mark, measure, roomFor(mark) / mark.size) };
+  return mark;
+}
+
+/** How wide typed text can get before it leaves the page, in points. */
+function roomFor(mark) {
+  const { viewport } = overlays.get(mark.page);
+  const [x, y] = viewport.convertToViewportPoint(...mark.points[0]);
+  const [x1, y1] = viewport.convertToViewportPoint(...R.wordsAt(mark, 1, 0));
+  const until = (at, step, end) => (Math.abs(step) < 1e-3 ? Infinity : ((step > 0 ? end - 6 : 6) - at) / step);
+  return Math.max(60, Math.min(until(x, x1 - x, viewport.width), until(y, y1 - y, viewport.height)));
+}
 
 function addNote(page, overlay, at) {
   const mark = fitNote(newMark('note', page, {
@@ -731,8 +896,23 @@ function addNote(page, overlay, at) {
   cleanNotes(); // a theme picked for this note doesn't carry over to the next one
   put(mark);
   commit('Add note', [{ id: mark.id, before: null, after: mark }]);
+  setTool('select'); // one note per click on the tool
+  inkTool = drawTool; // choosing a color later is not meant to bring the notes back
   select(mark);
   openNote(mark);
+}
+
+/** Start typing where the page was clicked. VS Code hears about it once there is something to keep. */
+function addWords(page, overlay, at) {
+  const size = prefs.size.words;
+  const tilt = overlay.viewport.rotation;
+  const mark = newMark('words', page, { points: [at], size, tilt, layout: { lines: [] } });
+  mark.points = [R.wordsAt(mark, 0, -0.62 * size).map(round)]; // the first line is level with the pointer
+  put(mark);
+  setTool('select');
+  inkTool = drawTool;
+  select(mark);
+  openNote(mark, true);
 }
 
 /** New notes start without stickers, in the last plain color. */
@@ -744,10 +924,12 @@ function cleanNotes() {
 }
 
 function openNote(mark, isNew = false) {
+  if (locked && mark.kind === 'words') return; // it can be read as it is
   $('noteStickers').hidden = true;
   closeNote();
   note = { id: mark.id, before: isNew ? null : mark };
   redrawQuiet(mark.id);
+  if (mark.kind === 'words') select(mark); // without its handles while typing
   visit(mark);
   $('actions').hidden = true;
   $('tip').hidden = true;
@@ -756,12 +938,56 @@ function openNote(mark, isNew = false) {
   $('noteDelete').hidden = !!locked;
   $('noteLook').hidden = mark.kind !== 'note' || !!locked;
   refreshNoteLook();
-  if (!placeNear($('noteEdit'), mark)) { note = null; if (isNew) remove(mark.id); return; }
+  if (!placeEditor(mark)) { note = null; if (isNew) remove(mark.id); else redrawQuiet(mark.id); return; }
   $('noteText').focus({ preventScroll: true }); // at once, or the first letters typed would switch tools
   setTimeout(() => { if (note?.id === mark.id) $('noteText').focus({ preventScroll: true }); }); // a click on the page takes the focus back
 }
 
-const writtenNote = () => ({ ...marks.get(note.id), comment: $('noteText').value.trim() || undefined });
+/** The editor of a note or comment opens beside it. Text is typed right on the page, looking as it will. */
+function placeEditor(mark) {
+  const box = $('noteEdit');
+  const field = $('noteText');
+  const onPage = mark.kind === 'words';
+  if (box.classList.contains('onPage') !== onPage) {
+    box.style.cssText = field.style.cssText = '';
+    box.classList.toggle('onPage', onPage);
+    field.placeholder = onPage ? 'Type here' : 'Write something…';
+  }
+  if (!onPage) return placeNear(box, mark);
+  const overlay = overlays.get(mark.page);
+  const area = container.getBoundingClientRect();
+  if (!overlay) return false;
+  const r = overlay.over.getBoundingClientRect();
+  const k = overlay.scale;
+  const [x, y] = overlay.viewport.convertToViewportPoint(...mark.points[0]);
+  const [left, top] = [r.left + x * k - area.left, r.top + y * k - area.top];
+  if (top < -mark.size * k || top > container.clientHeight) return false;
+  box.hidden = false;
+  Object.assign(box.style, { left: `${area.left}px`, top: `${area.top}px`, width: `${container.clientWidth}px`, height: `${container.clientHeight}px` });
+  const dark = prefs.pages === 'dark';
+  const stops = dark ? mark.stops.map(lightened) : mark.stops;
+  const painted = stops.length > 1;
+  Object.assign(field.style, {
+    left: `${left}px`, top: `${top}px`, transform: `rotate(${overlay.viewport.rotation - (mark.tilt || 0)}deg)`,
+    fontSize: `${mark.size * k}px`, maxWidth: `${roomFor(mark) * k + 1}px`, opacity: mark.opacity,
+    color: painted ? 'transparent' : stops[0], caretColor: stops[0], backgroundImage: painted ? css(stops) : 'none',
+  });
+  return true;
+}
+
+// Scrolling over the box goes to the page under it.
+$('noteEdit').addEventListener('wheel', (e) => {
+  if (!$('noteEdit').classList.contains('onPage')) return;
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) container.dispatchEvent(new WheelEvent('wheel', e));
+  else container.scrollBy(e.deltaX, e.deltaY);
+}, { passive: false });
+
+function writtenNote() {
+  const mark = marks.get(note.id);
+  const text = $('noteText').value;
+  return { ...mark, comment: (mark.kind === 'words' ? text.trim() && text.trimEnd() : text.trim()) || undefined };
+}
 
 // The page follows along while you type; VS Code hears about it once, in saveNote.
 $('noteText').addEventListener('input', () => {
@@ -769,6 +995,9 @@ $('noteText').addEventListener('input', () => {
   const mark = fitNote(writtenNote());
   put(mark);
   if (selected?.id === mark.id) selected = mark;
+  if (mark.kind !== 'words') return;
+  const over = $('noteText').getBoundingClientRect().bottom + 12 - container.getBoundingClientRect().bottom;
+  if (over > 0) container.scrollTop += over; // keep the line being typed in view
 });
 
 /** Hand over what was typed. Runs whenever the editor might go away, so that nothing is lost. */
@@ -777,9 +1006,9 @@ function saveNote() {
   const after = marks.get(note.id);
   const { before } = note; // null for a comment that VS Code hasn't heard of yet
   if ((after.comment || '') === (before?.comment || '')) return;
-  if (after.quiet && !after.comment) return; // closeNote removes it
+  if ((after.quiet || after.kind === 'words') && !after.comment) return; // closeNote removes it
   note.before = after;
-  commit(after.kind === 'note' ? 'Write note' : 'Comment', [{ id: after.id, before, after }]);
+  commit({ note: 'Write note', words: before ? 'Edit text' : 'Add text' }[after.kind] ?? 'Comment', [{ id: after.id, before, after }]);
 }
 
 function closeNote() {
@@ -789,14 +1018,15 @@ function closeNote() {
   const mark = marks.get(id);
   note = null;
   $('noteEdit').hidden = true;
-  if (mark?.quiet && !mark.comment) { // nothing was written, or all of it was deleted
+  if ((mark?.quiet || mark?.kind === 'words') && !mark.comment) { // nothing was written, or all of it was deleted
     if (selected?.id === id) select(null);
     remove(id);
-    if (before) commit('Delete comment', [{ id, before, after: null }]);
-  } else if (mark?.comment && mark.kind !== 'note' && !prefs.comments && mark.comment !== before?.comment) {
+    if (before) commit(mark.kind === 'words' ? 'Delete text' : 'Delete comment', [{ id, before, after: null }]);
+  } else if (mark?.comment && !speaks(mark) && !prefs.comments && mark.comment !== before?.comment) {
     say('Comment saved. Press M to show or hide comments.');
   }
   redrawQuiet(id);
+  if (mark?.kind === 'words' && selected?.id === id) overlays.get(mark.page)?.outline(mark);
   placeActions();
 }
 
@@ -882,7 +1112,7 @@ function hoverComment(e) {
   const overlay = overlays.get(page);
   const mark = overlay && topMarkAt(page, overlay.toPdf(e.clientX, e.clientY), 3 / overlay.scale);
   // A note you can already read in full needs no bubble.
-  const readable = mark?.kind === 'note' && mark.layout.lines.length && !mark.layout.lines.at(-1)[0].endsWith('…');
+  const readable = mark?.kind === 'words' || (mark?.kind === 'note' && mark.layout.lines.length && !mark.layout.lines.at(-1)[0].endsWith('…'));
   const tip = $('tip');
   tip.hidden = !mark?.comment || !!readable || (mark.kind !== 'note' && !prefs.comments);
   if (tip.hidden) return;
@@ -893,12 +1123,15 @@ function hoverComment(e) {
 container.addEventListener('pointerleave', () => { $('tip').hidden = true; });
 const followScroll = () => {
   $('tip').hidden = true;
-  if (note && marks.has(note.id) && !placeNear($('noteEdit'), marks.get(note.id))) closeNote();
+  if (note && marks.has(note.id) && !placeEditor(marks.get(note.id))) closeNote();
   placeActions();
 };
 container.addEventListener('scroll', followScroll);
 container.addEventListener('scroll', () => { $('selBar').hidden = true; });
-eventBus.on('scalechanging', () => setTimeout(followScroll));
+eventBus.on('scalechanging', () => setTimeout(() => {
+  if (selected) overlays.get(selected.page)?.outline(selected); // its handles stay the same size on the screen
+  followScroll();
+}));
 
 /** Everything worth reading back, in page order from top to bottom. */
 const noteworthy = () => [...marks.values()]
@@ -932,7 +1165,7 @@ const refreshNotes = debounce(() => {
 // Comments beside the page, each next to the words it is about. They scroll along with the page.
 
 const commentCards = new Map(); // mark id -> its card
-const commented = () => noteworthy().filter((m) => m.comment && m.kind !== 'note');
+const commented = () => noteworthy().filter((m) => m.comment && !speaks(m));
 
 function refreshComments() {
   const list = commented();
@@ -1013,7 +1246,7 @@ function toggleComments() {
   prefs.comments = !prefs.comments;
   if (!prefs.comments && selected?.quiet) select(null);
   $('tip').hidden = true;
-  for (const m of sorted()) if (m.comment && m.kind !== 'note') overlays.get(m.page)?.draw(m);
+  for (const m of sorted()) if (m.comment && !speaks(m)) overlays.get(m.page)?.draw(m);
   refreshComments();
   savePrefs();
 }
@@ -1722,7 +1955,7 @@ function saidAs({ type, mark, text }) {
   if (mark.tag) return { equation: 'Saved an equation', figure: 'Saved a figure', method: 'Noted a method', experiment: 'Had an experiment idea', term: 'Learned a term', reflection: 'Looked back' }[mark.tag];
   if (mark.kind === 'block') return { quote: 'Quoted', image: 'Added a picture', text: 'Wrote' }[mark.type];
   if (mark.quiet) return 'Commented';
-  return { text: 'Highlighted', note: 'Stuck a note', pen: 'Drew', marker: 'Marked' }[mark.kind];
+  return { text: 'Highlighted', note: 'Stuck a note', words: 'Wrote on the page', pen: 'Drew', marker: 'Marked' }[mark.kind];
 }
 
 const refreshTime = debounce(() => {
@@ -1870,7 +2103,7 @@ container.addEventListener('scroll', () => { brush.hidden = true; });
 // ───────────────────────── Toolbar ─────────────────────────
 
 // Sizes in points. The slider is logarithmic, so it is finer at the small end.
-const SIZES = { pen: [0.5, 40], marker: [0.5, 40], note: [24, 300] };
+const SIZES = { pen: [0.5, 40], marker: [0.5, 40], note: [24, 300], words: [6, 144] };
 const sizeRange = () => SIZES[selected?.kind ?? inkTool] || SIZES.pen;
 const sliderToSize = (v) => { const [lo, hi] = sizeRange(); return lo * (hi / lo) ** (v / 100); };
 const sizeToSlider = (s) => { const [lo, hi] = sizeRange(); return (100 * Math.log(s / lo)) / Math.log(hi / lo); };
@@ -1884,7 +2117,8 @@ function setTool(tool) {
   if (tool !== 'snip') setSnipFor(null);
   prefs.tool = tool;
   if (prefs.paint[tool]) inkTool = tool;
-  if (tool !== 'select' && !(tool === 'note' && selected?.kind === 'note') && selected) select(null);
+  if (!['note', 'words'].includes(inkTool)) drawTool = inkTool;
+  if (tool !== 'select' && !(speaks(selected) && selected.kind === tool) && selected) select(null);
   if (!['text', 'select', 'quote'].includes(tool)) getSelection().removeAllRanges();
   container.dataset.tool = tool;
   brush.hidden = true;
@@ -1903,6 +2137,7 @@ function refreshControls() {
   chip.style.background = css(stops);
   chip.replaceChildren(...(theme ? [themePreview(theme, kind, 40, 22)] : []));
   $('themesToggle').setAttribute('aria-pressed', !!theme);
+  $('themesToggle').disabled = kind === 'words'; // plain text stays plain
   $('keep').disabled = !!theme;
   for (const b of $('themeList').children) b.setAttribute('aria-pressed', b.dataset.theme === theme);
   for (const b of document.querySelectorAll('[data-use]')) {
@@ -1925,6 +2160,7 @@ function restyle(change, done = true) {
   if (selected?.quiet) return; // a hidden comment has no look of its own
   if (change.stops) {
     const kind = selected?.kind ?? inkTool;
+    if (kind === 'words' && change.theme) return;
     const was = selected ? selected.theme : prefs.paint[inkTool].theme;
     // Tape needs to be more solid than a plain highlighter, so switching between them resets the opacity.
     if (!was !== !change.theme) change = { ...change, opacity: (change.theme ? THEME_OPACITY : PLAIN_OPACITY)[kind] };
@@ -1936,9 +2172,17 @@ function restyle(change, done = true) {
     editing ??= selected;
     if (!done) saveNote(); // typed words are their own undo step
     else if (note?.id === selected.id) { saveNote(); editing = editing === selected ? marks.get(note.id) : editing; }
-    const after = fitNote({ ...selected, ...look });
+    const styled = { ...selected, ...look };
+    const after = styled.kind === 'words' && !look.size ? styled : fitNote(styled); // a new color doesn't move the lines
     put(after);
     select(after);
+    if (beingTyped(after)) {
+      placeEditor(after);
+      if (change.stops) prefs.paint.words = { stops: change.stops }; // and for the next text
+      if (change.size) prefs.size.words = change.size;
+      if (done) { savePrefs(); $('noteText').focus({ preventScroll: true }); }
+      if (!note.before) { if (done) editing = null; return; } // nothing typed yet
+    }
     if (done) {
       commit('Restyle mark', [{ id: after.id, before: editing, after }]);
       editing = null;
@@ -2205,7 +2449,8 @@ eventBus.on('scalechanging', () => {
   $('fit').dataset.next = page ? 'page' : 'width';
   $('fit').title = title;
   $('fit').setAttribute('aria-label', title);
-});container.addEventListener('wheel', (e) => {
+});
+container.addEventListener('wheel', (e) => {
   if (!e.ctrlKey) return;
   e.preventDefault();
   zoomBy(Math.exp(-clamp(e.deltaY, -60, 60) / 300), [e.clientX, e.clientY]);
@@ -2240,7 +2485,7 @@ $('findInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') find(
 
 // ───────────────────────── Keyboard ─────────────────────────
 
-const TOOL_KEYS = { v: 'select', t: 'text', h: 'marker', p: 'pen', e: 'eraser', n: 'note', x: 'snip', q: 'quote' };
+const TOOL_KEYS = { v: 'select', t: 'text', h: 'marker', p: 'pen', e: 'eraser', n: 'note', w: 'words', x: 'snip', q: 'quote' };
 addEventListener('keydown', (e) => {
   const typing = e.target.matches('input[type=text], textarea, select');
   const mod = e.ctrlKey || e.metaKey;
@@ -2301,7 +2546,7 @@ addEventListener('message', async ({ data: msg }) => {
         const v = msg.prefs[k];
         prefs[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...prefs[k], ...v } : v;
       }
-      if (['eraser', 'note', 'snip'].includes(prefs.tool)) prefs.tool = 'select'; // start with a tool that a stray click can't hurt
+      if (['eraser', 'note', 'words', 'snip'].includes(prefs.tool)) prefs.tool = 'select'; // start with a tool that a stray click can't hurt
       cleanNotes();
       for (const p of Object.values(prefs.paint)) if (p.theme && !Object.hasOwn(R.THEMES, p.theme)) delete p.theme;
       applyLook();

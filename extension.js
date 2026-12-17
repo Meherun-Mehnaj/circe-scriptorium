@@ -5,6 +5,7 @@ const pdfio = require('./lib/pdfio.js');
 const html = require('./lib/html.js');
 const { Library } = require('./lib/library.js');
 const { Citer } = require('./lib/cite.js');
+const { PaperAdder } = require('./lib/addpaper.js');
 const { sanitize } = require('./media/shared.js');
 
 const VIEW_TYPE = 'circe.editor';
@@ -274,6 +275,7 @@ function activate(context) {
   editor.citer = new Citer(context);
   const library = new Library(context, editor, exportMarkdown);
   editor.library = library;
+  const adder = new PaperAdder(context, library, (uri) => vscode.commands.executeCommand('vscode.openWith', uri, VIEW_TYPE));
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(VIEW_TYPE, editor, {
       webviewOptions: { retainContextWhenHidden: true },
@@ -289,6 +291,7 @@ function activate(context) {
       await vscode.commands.executeCommand('vscode.openWith', uri, VIEW_TYPE);
     }),
     vscode.commands.registerCommand('circe.library', (near) => library.show(near instanceof vscode.Uri ? near : undefined)),
+    vscode.commands.registerCommand('circe.addPaper', (from) => adder.add(from === 'library').catch((err) => vscode.window.showErrorMessage(`Circe: ${err.message}`))),
     vscode.commands.registerCommand('circe.makeDefault', async () => {
       const config = vscode.workspace.getConfiguration('workbench');
       const current = config.inspect('editorAssociations')?.globalValue || {};

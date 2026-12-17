@@ -6,7 +6,8 @@
 //     size, period, points: [[x, y], ...]        (pen / marker)
 //     quads: [[TL, TR, BR, BL], ...], text,      (text)
 //     shape, size, points: [[x, y]], layout,     (note: shape name, side length, center, fitted text)
-//     comment }                                  (any kind, optional; on a note, what it says)
+//     size, points: [[x, y]], layout,            (words: font size, top left corner, text broken into lines)
+//     comment }                                  (any kind, optional; on a note and in words, what it says)
 //     quiet: true                                (text: only carries a comment, drawn while comments are shown)
 // The notebook beside the PDF is made of marks too, so that undo, saving and split view treat it
 // the same way:
@@ -18,7 +19,8 @@
 // Every mark may also have `created`, `edited` and `history`: earlier wordings as { t, text }.
 // All coordinates are PDF user-space points. One stop = solid colour, several = gradient.
 // A mark may also have a `theme` (see themes.js): highlighters become patterned tape and pens a
-// line with stickers along it. `tilt` is the page rotation, so that stickers stand upright.
+// line with stickers along it. `tilt` is how far it is turned, in degrees: the page rotation, so that
+// stickers stand upright, plus what it was turned by hand.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./themes.js'));
   else root.Circe = factory(root.CirceThemes);
@@ -39,6 +41,8 @@
   };
   const round = (n) => Math.round(n * 100) / 100;
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+  /** Degrees from 0 up to 360. */
+  const turn = (deg) => round(((deg % 360) + 360) % 360) % 360;
 
   const hexToRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   const rgbToHex = (rgb) =>
@@ -161,8 +165,8 @@
     return [[tl[0] + d[0] * lo, tl[1] + d[1] * lo], [tl[0] + d[0] * hi, tl[1] + d[1] * hi]];
   }
 
-  /** Pens and notes sit on top of the page; highlighters are multiplied onto it. */
-  const onTop = (mark) => mark.kind === 'pen' || mark.kind === 'note';
+  /** Pens, notes and text sit on top of the page; highlighters are multiplied onto it. */
+  const onTop = (mark) => mark.kind === 'pen' || mark.kind === 'note' || mark.kind === 'words';
 
   // ── Notes ──
   const shade = (hex, k) => rgbToHex(hexToRgb(hex).map((v) => v * k));
@@ -228,6 +232,40 @@
     return done(fs, lines);
   }
 
+  // ── Text typed on the page ──
+  // Its layout is { lines: [[text, width]] }, with widths at font size 1, so it can be resized as it is.
+
+  /** Break typed text into lines of at most `max` times the font size. */
+  function layoutWords(mark, measure, max) {
+    const lines = [];
+    for (const para of (mark.comment || '').replace(/\t/g, '    ').split('\n')) {
+      let cur = '';
+      for (let word of para.match(/\s+|\S+/g) ?? []) {
+        if (!word.trim() || measure(cur + word) <= max) { cur += word; continue; }
+        if (cur) lines.push(cur);
+        while (measure(word) > max && word.length > 1) { // longer than a line
+          let n = word.length - 1;
+          while (n > 1 && measure(word.slice(0, n)) > max) n--;
+          lines.push(word.slice(0, n));
+          word = word.slice(n);
+        }
+        cur = word;
+      }
+      lines.push(cur);
+    }
+    return { lines: lines.map((l) => l.trimEnd()).map((l) => [l, Math.round(measure(l) * 1000) / 1000]) };
+  }
+
+  /** Width and height of typed text in points. */
+  const wordsSize = (mark) => [Math.max(0.5, ...mark.layout.lines.map((l) => l[1])) * mark.size, Math.max(1, mark.layout.lines.length) * LINE * mark.size];
+
+  /** A point on typed text: `x` to the right of and `y` below its top left corner, the way it is turned. */
+  function wordsAt(mark, x, y) {
+    const a = ((mark.tilt || 0) * Math.PI) / 180;
+    const [px, py] = mark.points[0];
+    return [px + x * Math.cos(a) + y * Math.sin(a), py + x * Math.sin(a) - y * Math.cos(a)];
+  }
+
   /** The colours a theme gives to a kind of mark. */
   const themeStops = (theme, kind) => (kind === 'pen' ? THEMES[theme].line.slice() : [THEMES[theme].base]);
 
@@ -236,6 +274,12 @@
 
   /** Stickers on a themed mark: [{ shapes, matrix }], with the matrix going from sticker to PDF space. */
   function stickers(mark) {
+    if (mark.kind === 'words') {
+      const a = ((mark.tilt || 0) * Math.PI) / 180;
+      const [c, d] = [(Math.cos(a) * mark.size) / 100, (Math.sin(a) * mark.size) / 100];
+      const text = mark.layout.lines.map(([line, w], i) => ({ text: line, w: w * 100, x: w * 50, y: 100 * (i * LINE + 0.97) }));
+      return [{ shapes: [], matrix: [c, d, d, -c, ...mark.points[0]], text, fs: 100, ink: mark.stops.length > 1 ? 'paint' : mark.stops[0] }];
+    }
     if (mark.kind === 'note') {
       const place = (shapes, x, y, size, deg) => {
         const a = ((mark.tilt || 0) * Math.PI) / 180;
@@ -296,8 +340,10 @@
 
   /** [minX, minY, maxX, maxY] including the stroke width. */
   function bbox(mark) {
-    const pts = mark.kind === 'text' ? mark.quads.flat() : mark.points;
-    const pad = mark.kind === 'text' ? 0 : halfWidth(mark);
+    const [w, h] = mark.kind === 'words' ? wordsSize(mark) : [];
+    const pts = mark.kind === 'text' ? mark.quads.flat() : w ? [[0, 0], [w, 0], [w, h], [0, h]].map(([x, y]) => wordsAt(mark, x, y)) : mark.points;
+    const a = mark.kind === 'note' ? ((mark.tilt || 0) * Math.PI) / 180 : 0;
+    const pad = mark.kind === 'text' || w ? 0 : halfWidth(mark) * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a)));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, y] of pts) {
       x0 = Math.min(x0, x); y0 = Math.min(y0, y);
@@ -318,7 +364,19 @@
   function hit(mark, x, y, tol) {
     const [x0, y0, x1, y1] = bbox(mark);
     if (x < x0 - tol || x > x1 + tol || y < y0 - tol || y > y1 + tol) return false;
-    if (mark.kind === 'note') return true;
+    if (mark.kind === 'note') {
+      const a = ((mark.tilt || 0) * Math.PI) / 180;
+      const [dx, dy] = [x - mark.points[0][0], y - mark.points[0][1]];
+      const reach = mark.size / 2 + tol;
+      return Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) <= reach && Math.abs(dy * Math.cos(a) - dx * Math.sin(a)) <= reach;
+    }
+    if (mark.kind === 'words') {
+      const a = ((mark.tilt || 0) * Math.PI) / 180;
+      const [dx, dy] = [x - mark.points[0][0], y - mark.points[0][1]];
+      const [across, down] = [dx * Math.cos(a) + dy * Math.sin(a), dx * Math.sin(a) - dy * Math.cos(a)];
+      const [w, h] = wordsSize(mark);
+      return across >= -tol && across <= w + tol && down >= -tol && down <= h + tol;
+    }
     if (mark.kind === 'text') {
       return mark.quads.some((q) => {
         const b = bbox({ kind: 'text', quads: [q] });
@@ -384,7 +442,7 @@
     const num = (v, lo, hi, dflt) => (Number.isFinite(v) ? clamp(v, lo, hi) : dflt);
     const pt = (p) => (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [round(p[0]), round(p[1])] : null);
     if (m && m.kind === 'block') return sanitizeBlock(m, num, pt);
-    if (!m || typeof m !== 'object' || !['pen', 'marker', 'text', 'note'].includes(m.kind)) return null;
+    if (!m || typeof m !== 'object' || !['pen', 'marker', 'text', 'note', 'words'].includes(m.kind)) return null;
     if (typeof m.id !== 'string' || !/^[\w-]{1,64}$/.test(m.id)) return null;
     if (!Number.isInteger(m.page) || m.page < 0) return null;
     if (!Array.isArray(m.stops) || !m.stops.length || m.stops.length > 32) return null;
@@ -394,7 +452,8 @@
       stops: m.stops.slice(), opacity: num(m.opacity, 0.05, 1, 1),
     };
     if (typeof m.comment === 'string' && m.comment) out.comment = m.comment.slice(0, 20000);
-    if ([90, 180, 270].includes(m.tilt)) out.tilt = m.tilt;
+    const tilt = Number.isFinite(m.tilt) ? turn(m.tilt) : 0;
+    if (tilt) out.tilt = tilt;
     if (typeof m.theme === 'string' && Object.hasOwn(THEMES, m.theme)) out.theme = m.theme;
     if (m.kind === 'text') {
       if (!Array.isArray(m.quads) || !m.quads.length) return null;
@@ -406,13 +465,23 @@
       if (!Array.isArray(m.points) || !m.points.length) return null;
       out.points = m.points.map(pt);
       if (out.points.includes(null)) return null;
+      const goodLines = (lines) => Array.isArray(lines) && lines.length < 500
+        && lines.every((l) => Array.isArray(l) && typeof l[0] === 'string' && l[0].length < 2000 && Number.isFinite(l[1]));
+      if (m.kind === 'words') {
+        if (!out.comment) return null;
+        delete out.theme;
+        out.points.length = 1;
+        out.size = num(m.size, 2, 400, 14);
+        const lines = goodLines(m.layout?.lines) && m.layout.lines.length ? m.layout.lines : out.comment.split('\n').slice(0, 500).map((l) => [l.slice(0, 2000), l.length / 2]);
+        out.layout = { lines: lines.map((l) => [l[0], clamp(l[1], 0, 2000)]) };
+        return out;
+      }
       if (m.kind === 'note') {
         out.points.length = 1;
         out.size = num(m.size, 16, 400, 110);
         out.shape = typeof m.shape === 'string' && Object.hasOwn(NOTES, m.shape) ? m.shape : 'sticky';
         const { fs, lines } = m.layout || {};
-        const good = Number.isFinite(fs) && Array.isArray(lines) && lines.length < 500
-          && lines.every((l) => Array.isArray(l) && typeof l[0] === 'string' && l[0].length < 2000 && Number.isFinite(l[1]));
+        const good = Number.isFinite(fs) && goodLines(lines);
         out.layout = good ? { fs: clamp(fs, 0, 100), lines: lines.map((l) => [l[0], l[1]]) } : { fs: 0, lines: [] };
         return out;
       }
@@ -422,5 +491,5 @@
     return out;
   }
 
-  return { HEX, clamp, round, hexToRgb, rgbToHex, colorAt, simplify, smooth, strokePieces, textAxis, THEMES, NOTES, layoutNote, onTop, themeStops, stickers, flatEnds, bbox, hit, sanitize, TAGS };
+  return { HEX, clamp, round, turn, hexToRgb, rgbToHex, colorAt, simplify, smooth, strokePieces, textAxis, THEMES, NOTES, layoutNote, LINE, layoutWords, wordsSize, wordsAt, onTop, themeStops, stickers, flatEnds, bbox, hit, sanitize, TAGS };
 });

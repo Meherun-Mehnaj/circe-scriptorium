@@ -166,8 +166,9 @@ svg.marks.under { mix-blend-mode: multiply; }
 #container:is([data-tool=pen], [data-tool=marker], [data-tool=eraser]) :is(.textLayer, .annotationLayer, .textLayer *, .annotationLayer *) {
   pointer-events: none !important;
 }
-#container:is([data-tool=note], [data-tool=snip]) .page { cursor: crosshair; touch-action: none; user-select: none; }
-#container:is([data-tool=note], [data-tool=snip]) :is(.textLayer, .annotationLayer, .textLayer *, .annotationLayer *) { pointer-events: none !important; }
+#container:is([data-tool=note], [data-tool=words], [data-tool=snip]) .page { cursor: crosshair; touch-action: none; user-select: none; }
+#container[data-tool=words] .page { cursor: text; }
+#container:is([data-tool=note], [data-tool=words], [data-tool=snip]) :is(.textLayer, .annotationLayer, .textLayer *, .annotationLayer *) { pointer-events: none !important; }
 #container:is([data-tool=text], [data-tool=quote]) :is(.annotationLayer, .annotationLayer *) { pointer-events: none !important; }
 #brush {
   position: fixed; z-index: 2; top: 0; left: 0; border-radius: 50%; pointer-events: none; opacity: .75;
@@ -372,3 +373,26 @@ select {
 #overview h4:first-child { margin-top: 2px; }
 .tabs { flex-wrap: wrap; }
 .tabs button { padding: 4px 7px; white-space: nowrap; }
+
+/* Text typed right on the page. The box covers the view, so that the text is cut off where the page is. */
+#noteEdit.onPage { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: clip; pointer-events: none; }
+#noteEdit.onPage > :not(#noteText) { display: none; }
+#noteEdit.onPage #noteText {
+  position: absolute; width: auto; height: auto; min-width: 1em; min-height: 0; field-sizing: content; resize: none; overflow: hidden; pointer-events: auto;
+  box-sizing: content-box; margin: 0; padding: 0; border: 0; border-radius: 1px; outline: 1.5px dashed #4da3ff; outline-offset: 4px; transform-origin: 0 0;
+  font-family: Helvetica, Arial, sans-serif; line-height: 1.25; font-kerning: none; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+  background-color: transparent; background-clip: text; -webkit-background-clip: text;
+}
+#noteEdit.onPage #noteText::placeholder { color: #7a7a88; opacity: .8; }
+
+/* Taking hold of notes and drawings */
+.grip { fill: #fff; stroke: #4da3ff; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.grip.knob { fill: #4da3ff; stroke: #fff; }
+.stem { stroke: #4da3ff; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+#container[data-grip=move] .page, #container[data-grip=move] .page * { cursor: move !important; }
+#container[data-grip=turn] .page, #container[data-grip=turn] .page * { cursor: grab !important; }
+#container[data-grip=turning], #container[data-grip=turning] .page * { cursor: grabbing !important; }
+#container[data-grip=ew] .page, #container[data-grip=ew] .page * { cursor: ew-resize !important; }
+#container[data-grip=ns] .page, #container[data-grip=ns] .page * { cursor: ns-resize !important; }
+#container[data-grip=nwse] .page, #container[data-grip=nwse] .page * { cursor: nwse-resize !important; }
+#container[data-grip=nesw] .page, #container[data-grip=nesw] .page * { cursor: nesw-resize !important; }

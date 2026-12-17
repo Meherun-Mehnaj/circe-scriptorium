@@ -21,11 +21,12 @@ I'll keep updating it and adding more. If there's something you wish it did, [te
 **Make it pretty**
 - Highlighters and pens in every color, plus 16 rainbows and gradients, or mix your own
 - 15 themes for tape, highlights, sticker lines and sticky notes: butterflies, cherry blossom, wildflowers, pocket monsters, super heroes, wizard school, power girls, hearts, bows, cat paws and more
-- Sticky notes in eight shapes, including star, heart, cloud, flower and cat. They start plain; add stickers when you want them
+- Sticky notes in eight shapes, including star, heart, cloud, flower and cat. Move, resize and turn them. They start plain; add stickers when you want them
 - Light mode, dark mode, and white, sepia or dark pages
 
 **Take notes**
 - A notebook attached to the PDF: send sentences or paragraphs to it and write underneath, or add your own text, pictures and stickers
+- Plain text anywhere on the page: click and type, in any color and size
 - Comments on any words, highlight or drawing. They stay hidden until you want them; press `M` and they appear beside the page
 - Screenshots of any part of a page, joined into one image if you like
 - Math in your notes: write `$x^2$` and it is shown as a formula
@@ -38,6 +39,7 @@ I'll keep updating it and adding more. If there's something you wish it did, [te
 ![A quote cited in a LaTeX draft, with the new entry in its .bib file, beside the paper it comes from](docs/cite.png)
 
 **Do research**
+- Add a paper from a link: paste an arXiv link, a DOI or the page of a paper, and it lands in your folder
 - Cards for equations, figures, methods, terms, questions and experiment ideas
 - Citations in a passage linked to their entry in the reference list
 - A reading timeline: what you highlighted first, what you asked, which notes you rewrote or came back to
@@ -54,7 +56,7 @@ Click an arrow, and Circe shows every place where one paper cites the other:
 
 ![The side panel listing the sentences in which one paper cites the other, with their pages](docs/where.png)
 
-Everything you add to a PDF is saved **inside the PDF**. There is no account, and Circe doesn't send your papers anywhere. It goes online for one thing only, and only when you choose it: [getting the details of a paper](#cite-while-you-write) you want to cite.
+Everything you add to a PDF is saved **inside the PDF**. There is no account, and Circe doesn't send your papers anywhere. It goes online for two things only, and only when you ask: to [add a paper from a link](#add-a-paper-from-a-link), and to [get the details of a paper](#cite-while-you-write) you want to cite.
 
 ## Install
 
@@ -78,7 +80,8 @@ To open every PDF this way, press `F1` and run **Circe: Open All PDFs in Circe b
 | `H` | Freehand highlighter or themed tape |
 | `P` | Pen or a line of stickers |
 | `Q` | Send text to the notebook |
-| `N` | Sticky note |
+| `N` | Sticky note, one per press. Drag it to move it, a corner to resize it, the round knob to turn it |
+| `W` | Text: click on the page and type, one per press. Click it to move, resize or turn it, and again to change the words |
 | `X` | Screenshot of a part of the page |
 | `E` | Eraser |
 
@@ -93,6 +96,7 @@ More shortcuts:
 | `D` | Dark pages on and off |
 | `[` `]` | Smaller, larger |
 | `Shift` while drawing | Straight line |
+| `Shift` while turning a note or text | Turn in steps |
 | `Enter` / `Delete` | Comment on / delete the selected mark |
 | `Ctrl+Z` `Ctrl+Y` `Ctrl+S` | Undo, redo, save |
 | `Ctrl+F` | Find in the PDF |
@@ -108,6 +112,19 @@ Open the side panel with `B`. **+ Card** adds a card to the notebook:
 The **Overview** tab picks out what the paper says about itself. **+ Notebook** keeps a sentence.
 
 The **Timeline** tab shows your reading in order. When you're done with a paper, **I finished this paper** puts your first note and your questions next to a space for what you think now.
+
+## Add a paper from a link
+
+Press `F1` and run **Circe: Add a Paper from a Link**, or choose **+ Paper from a link** in the Research Library. Then paste one of these:
+
+- an arXiv link or number, such as `1412.6572`
+- a DOI, such as `10.1038/nature14539`
+- the page of a paper, for example at CVF, PMLR, ACL Anthology, NeurIPS, Nature or PLOS
+- a link to a PDF
+
+Circe downloads the PDF, suggests a name with author, year and title, and asks where to save it.
+
+Circe contacts the site you gave it. If that site doesn't hand out the PDF, Circe sends the paper's DOI to openalex.org, a free index, to find an open copy, and tells you when it used one. An open copy can be a preprint that differs from the published version, also in its page numbers. Circe doesn't get around logins, paywalls or checks for robots. Some sites, such as OpenReview and ACM, turn programs away. Circe then offers to open the page in your browser, and a PDF you save into your folder shows up in the Library by itself.
 
 ## Cite while you write
 
@@ -143,10 +160,10 @@ Each card links back to its PDF. Collections and comparisons can be exported as 
 ## Good to know
 
 - Saving writes into the PDF file itself. Use **Save As** if you want to keep a clean original.
-- Highlights, drawings and sticky notes also show up in other PDF readers. The notebook is stored in the PDF too, but only Circe shows it.
+- Highlights, drawings, text and sticky notes also show up in other PDF readers. The notebook is stored in the PDF too, but only Circe shows it.
 - To comment on words without highlighting them, press `V`, select them and choose **Comment**.
 - Hidden comments are out of sight, not secret. They are stored in the PDF, so anyone you send it to can find them. Delete them first if they are private. Comments on highlights and drawings are visible in other PDF readers.
-- In other readers, sticky notes on the page leave out emoji and show `?` for non-Latin letters. The full text is still in the note's comment.
+- In other readers, sticky notes and text on the page leave out emoji and show `?` for non-Latin letters. The full text is still in the comment that belongs to it.
 - Encrypted PDFs can be read but not marked.
 - Saving invalidates a digital signature if the PDF has one.
 - The overview, the connections and the gaps are sentences from your papers, picked by rules about their wording. No AI is involved and nothing leaves your computer. They will sometimes be wrong or miss something, so treat them as leads and check them in the paper.
