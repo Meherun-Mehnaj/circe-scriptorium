@@ -4,7 +4,7 @@
 
 Circe is a VS Code extension for people who read a lot of papers. Highlight in any color you like, cover pages in rainbows, butterflies and sticky notes, keep a notebook beside the PDF, and see how all your papers connect.
 
-![Circe in action: highlighting in rainbow colors, butterfly tape, star, cloud, cat and heart sticky notes, turning a note, and typing on the page](docs/demo-pretty.gif)
+![Circe in action: highlighting in rainbow colors, butterfly tape, and star, cloud, cat and heart sticky notes](docs/demo-pretty.gif)
 
 ![A paper with rainbow highlights, themed tape, sticky notes and typed text, and the notebook beside it](docs/editor.png)
 
