@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const pdfio = require('./lib/pdfio.js');
 const html = require('./lib/html.js');
 const { Library } = require('./lib/library.js');
+const { Citer } = require('./lib/cite.js');
 const { sanitize } = require('./media/shared.js');
 
 const VIEW_TYPE = 'circe.editor';
@@ -60,7 +61,7 @@ class CirceDocument {
   }
 
   loadMessage() {
-    return { type: 'load', data: new Uint8Array(this.view), marks: this.list(), locked: this.locked };
+    return { type: 'load', name: this.uri.path.split('/').pop(), data: new Uint8Array(this.view), marks: this.list(), locked: this.locked };
   }
 
   dispose() { this.disposables.forEach((d) => d.dispose()); }
@@ -143,6 +144,9 @@ class CirceEditor {
           break;
         case 'exportNotebook':
           exportNotebook(doc.uri, msg).catch((err) => vscode.window.showErrorMessage(`Circe: ${err.message}`));
+          break;
+        case 'cite':
+          this.citer.cite(msg, (text) => webview.postMessage({ type: 'say', text })).catch((err) => vscode.window.showErrorMessage(`Circe: ${err.message}`));
           break;
         case 'error':
           vscode.window.showErrorMessage(`Circe: ${msg.message}`);
@@ -267,6 +271,7 @@ function activeUri() {
 
 function activate(context) {
   const editor = new CirceEditor(context);
+  editor.citer = new Citer(context);
   const library = new Library(context, editor, exportMarkdown);
   editor.library = library;
   context.subscriptions.push(

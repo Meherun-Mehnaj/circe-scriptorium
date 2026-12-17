@@ -32,6 +32,11 @@ I'll keep updating it and adding more. If there's something you wish it did, [te
 
 ![Sending a sentence to the notebook, writing with math, and saving an equation as a card](docs/demo-notes.gif)
 
+**Write**
+- **Cite** a sentence straight into your LaTeX or Markdown draft, with its page, while Circe keeps your `.bib` file filled in. Or copy it for Overleaf or Word
+
+![A quote cited in a LaTeX draft, with the new entry in its .bib file, beside the paper it comes from](docs/cite.png)
+
 **Do research**
 - Cards for equations, figures, methods, terms, questions and experiment ideas
 - Citations in a passage linked to their entry in the reference list
@@ -49,7 +54,7 @@ Click an arrow, and Circe shows every place where one paper cites the other:
 
 ![The side panel listing the sentences in which one paper cites the other, with their pages](docs/where.png)
 
-Everything you add to a PDF is saved **inside the PDF**. There is no account, and Circe doesn't send your papers anywhere.
+Everything you add to a PDF is saved **inside the PDF**. There is no account, and Circe doesn't send your papers anywhere. It goes online for one thing only, and only when you choose it: [getting the details of a paper](#cite-while-you-write) you want to cite.
 
 ## Install
 
@@ -68,7 +73,7 @@ To open every PDF this way, press `F1` and run **Circe: Open All PDFs in Circe b
 
 | Key | Tool |
 | --- | --- |
-| `V` | Select: click a mark to change it, or select text to highlight it or save it |
+| `V` | Select: click a mark to change it, or select text to highlight it, save it or cite it |
 | `T` | Highlight text |
 | `H` | Freehand highlighter or themed tape |
 | `P` | Pen or a line of stickers |
@@ -103,6 +108,25 @@ Open the side panel with `B`. **+ Card** adds a card to the notebook:
 The **Overview** tab picks out what the paper says about itself. **+ Notebook** keeps a sentence.
 
 The **Timeline** tab shows your reading in order. When you're done with a paper, **I finished this paper** puts your first note and your questions next to a space for what you think now.
+
+## Cite while you write
+
+1. Open your draft (`.tex`, `.md`, `.qmd` or `.rmd`) next to the PDF, and click where the citation should go.
+2. In the PDF, press `V`, select a sentence and choose **Cite**.
+3. Press `Enter`. The quote, the citation and the page are in your draft:
+
+| Draft | What you get |
+| --- | --- |
+| LaTeX | ``` ``…''~\cite[p.~3]{goodfellow2015explaining} ``` |
+| Markdown (Pandoc, Quarto) | `"…" [@goodfellow2015explaining, p. 3]` |
+
+You can also add the citation without the quote, or cite from a highlight or from a card in the Research Library. If your draft cites with `\citep`, `\parencite` or `\autocite`, Circe does too. With the cursor inside `\cite{…}`, the paper is added to the others.
+
+**The .bib file.** Circe uses the one your draft names. If it names none, Circe looks for one nearby, asks if it isn't sure, or starts a `references.bib`, and tells you the line your draft needs. A paper that is in there already keeps its key, and nothing you wrote is changed.
+
+**Overleaf, Word and others.** Choose one of the **Copy** options: for LaTeX, as text, the full reference, or the BibTeX entry.
+
+**Check new entries.** Authors, year and venue are read from the first page of the PDF, so they can be wrong or incomplete. **Get the details online** asks for the registered ones instead. It sends only the paper's DOI or arXiv number to doi.org or, if the PDF has neither, its title to crossref.org. Circe never does this by itself.
 
 ## The Research Library
 

@@ -1,5 +1,14 @@
 # What's new
 
+## 1.3.0
+
+**Cite while you write**
+- Select a sentence in a PDF and choose **Cite**. Circe puts the quote, the citation and the page into your LaTeX or Markdown draft, and adds the paper to your `.bib` file.
+- A paper that is in your `.bib` file already keeps its key and isn't added twice.
+- Writing in Overleaf or Word? Copy the quote with its citation, the reference, or the BibTeX entry instead.
+- **Cite** is also on highlights and on the cards in the Research Library.
+- Authors, year, venue and page number are read from the PDF. If you want, Circe can get the registered details from doi.org or crossref.org. It only goes online when you choose that.
+
 ## 1.2.2
 
 - The Circe page now shows it in action: drawing and sticky notes, the notebook, and the Research Library. Nothing changed in the extension itself.

@@ -1,7 +1,7 @@
 // The Research Library page: map, gaps, collections, comparison.
 import * as pdfjsLib from './pdfjs/pdf.min.mjs';
 import { Reading, showOverview } from './reading.js';
-import { paperTitle, pdfOpener, referenceText, renderLatex, renderText, squash } from './research.js';
+import { citeFacts, joinAccents, paperTitle, pdfOpener, printedPage, referenceText, renderLatex, renderText, squash } from './research.js';
 
 const { TAGS, clamp } = globalThis.Circe;
 const vscode = acquireVsCodeApi();
@@ -103,6 +103,10 @@ function cardNode({ paper, m, kind }, { showPaper = true } = {}) {
   go.title = `Open ${paper.key} here`;
   go.addEventListener('click', () => openAt(paper.key, m.id));
   foot.append(go);
+  const quote = make('button', '', 'Cite');
+  quote.title = 'Put it and its citation in your LaTeX or Markdown draft, or copy it';
+  quote.addEventListener('click', () => cite(paper.key, m));
+  foot.append(quote);
   const key = `${paper.key}#${m.id}`;
   if (!nodeAt(key)) {
     const add = make('button', '', '+ Map');
@@ -887,6 +891,26 @@ function learn(key, withRefs) {
   return queue;
 }
 
+/** Ask VS Code to put a card and its citation in the draft, or to copy them. */
+async function cite(key, m) {
+  status(`Reading ${titleOf(key)}…`, true);
+  const data = await bytesOf(key);
+  const name = fileName(key);
+  let facts = { title: titleOf(key), authors: [], year: '', doi: '', arxiv: '', category: '', venue: null };
+  let page = String(m.page + 1);
+  let task;
+  try {
+    task = await openPdf(data);
+    const pdf = await task.promise;
+    facts = await citeFacts(pdf, name);
+    facts.title ||= titleOf(key);
+    if (m.page >= 0) page = await printedPage(pdf, m.page);
+  } catch (err) { console.warn(`Could not read ${key}: ${err.message}`); } // cite it by its name then
+  await task?.destroy();
+  status('');
+  vscode.postMessage({ type: 'cite', facts, text: m.page >= 0 ? joinAccents(quoteOf(m)) : '', page });
+}
+
 let finding = false;
 const pairOf = (from, to) => `${from}\n${to}`;
 
@@ -1216,6 +1240,8 @@ addEventListener('message', ({ data: msg }) => {
   } else if (msg.type === 'paper') {
     papers.set(msg.paper.key, { ...papers.get(msg.paper.key), ...msg.paper });
     refresh();
+  } else if (msg.type === 'say') {
+    status(msg.text);
   } else if (msg.type === 'bytes') {
     waiting.get(msg.key)?.(msg.data);
     waiting.delete(msg.key);

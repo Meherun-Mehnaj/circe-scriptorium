@@ -1,6 +1,6 @@
 import * as pdfjsLib from './pdfjs/pdf.min.mjs';
 import { Reading, showOverview } from './reading.js';
-import { captionNear, Citations, hasMath, pdfOpener, renderLatex, renderText } from './research.js';
+import { captionNear, Citations, citeFacts, hasMath, joinAccents, pdfOpener, printedPage, renderLatex, renderText } from './research.js';
 
 const R = globalThis.Circe;
 const { clamp, round } = R;
@@ -156,6 +156,8 @@ linkService.setViewer(viewer);
 const openPdf = pdfOpener(pdfjsLib, BASE);
 let loadingTask = null;
 let citations = null;
+let facts = null; // what a reference to this paper needs, once asked for
+let fileName = '';
 let overview = null; // what the paper says about itself, once asked for
 
 async function loadPdf(data) {
@@ -169,6 +171,7 @@ async function loadPdf(data) {
   loadingTask = await openPdf(data);
   const pdf = await loadingTask.promise;
   citations = new Citations(pdf);
+  facts = null;
   overview = null;
   drawOverview();
   eventBus.on('pagesinit', () => {
@@ -703,12 +706,13 @@ function placeNear(popup, mark) {
 function placeActions() {
   const show = selected && !locked && !note && placeNear($('actions'), selected);
   if (!show) $('actions').hidden = true;
-  $('actQuote').hidden = selected?.kind !== 'text';
+  $('actQuote').hidden = $('actCite').hidden = selected?.kind !== 'text';
   offerRefs();
   if (show) $('actComment').textContent = selected.kind === 'note' ? 'Edit note' : selected.comment ? 'Edit comment' : 'Comment';
 }
 $('actComment').addEventListener('click', () => openNote(selected));
 $('actDelete').addEventListener('click', deleteSelected);
+$('actCite').addEventListener('click', () => cite(selected.page, selected.text));
 $('actQuote').addEventListener('click', () => addQuote(selected.page, selected.quads, selected.text, selected.stops));
 
 const ruler = document.createElement('canvas').getContext('2d');
@@ -1254,12 +1258,28 @@ function commentSelection() {
   openNote(mark, true);
 }
 
+/** Ask VS Code to put a passage and its citation in the draft, or to copy them. */
+async function cite(page, text) {
+  const pdf = viewer.pdfDocument;
+  if (!pdf) return;
+  facts ??= citeFacts(pdf, fileName).catch((err) => { facts = null; throw err; });
+  const about = await facts;
+  vscode.postMessage({ type: 'cite', facts: { ...about, title: about.title || fileName.replace(/\.pdf$/i, '') }, text: joinAccents(text || ''), page: await printedPage(pdf, page) });
+}
+
+function citeSelection() {
+  const found = readSelection();
+  if (!found.length) return;
+  getSelection().removeAllRanges();
+  cite(found[0].page, found.map((f) => f.text).join(' '));
+}
+
 /** With the select tool, offer what can be done with the words that were just selected. */
 function showSelectionBar() {
   const sel = getSelection();
   const bar = $('selBar');
   bar.hidden = true;
-  if (locked || !sel.rangeCount || sel.isCollapsed || !sel.toString().trim()) return;
+  if (!sel.rangeCount || sel.isCollapsed || !sel.toString().trim()) return;
   if (!container.contains(sel.anchorNode)) return; // text in the side panel
   const r = [...sel.getRangeAt(0).getClientRects()].filter((box) => box.width > 0.5).at(-1);
   if (!r) return;
@@ -1277,8 +1297,7 @@ for (const b of $('selBar').querySelectorAll('button')) {
   b.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the selection
   b.addEventListener('click', () => {
     $('selBar').hidden = true;
-    if (b.dataset.sel === 'quote') { quoteSelection(); return; }
-    if (b.dataset.sel === 'comment') commentSelection(); else highlightSelection();
+    ({ quote: () => quoteSelection(), comment: commentSelection, highlight: highlightSelection, cite: citeSelection })[b.dataset.sel]();
   });
 }
 
@@ -2302,6 +2321,8 @@ addEventListener('message', async ({ data: msg }) => {
     refreshBook();
     if (blocks().length && $('side').hidden) showSide('book');
     locked = msg.locked;
+    fileName = msg.name;
+    for (const n of $('selBar').children) n.hidden = !!locked && n.dataset.sel !== 'cite'; // citing doesn't change the PDF
     for (const id of ['bookText', 'bookImage', 'bookSticker', 'bookCard', 'selCard', 'finished']) $(id).disabled = !!locked;
     notice(locked);
     setTool(prefs.tool);
@@ -2321,6 +2342,8 @@ addEventListener('message', async ({ data: msg }) => {
       else remove(c.id);
     }
     if (reselect && marks.has(reselect)) select(marks.get(reselect));
+  } else if (msg.type === 'say') {
+    say(msg.text);
   } else if (msg.type === 'goto') {
     pendingGoto = msg;
     followGoto();

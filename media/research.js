@@ -111,13 +111,20 @@ export async function captionNear(pdfPage, [x0, y0, x1, y1]) {
 
 // ───────────────────────── Titles ─────────────────────────
 
-/** The title of a paper: the largest text on the first page, or the one in the file's properties. */
-export async function paperTitle(pdf) {
-  const lines = (await textLines(await pdf.getPage(1))).filter((l) => l.text.trim().length > 2);
+/** The lines of the first page that hold the title: the largest ones. */
+function titleLines(lines) {
   const big = Math.max(0, ...lines.map((l) => l.h));
   const first = lines.findIndex((l) => l.h > big * 0.93);
   const found = [];
   for (let i = first; i >= 0 && i < lines.length && lines[i].h > big * 0.93 && found.length < 5; i++) found.push(lines[i]);
+  return found;
+}
+
+const longEnough = (l) => l.text.trim().length > 2;
+
+/** The title of a paper: the largest text on the first page, or the one in the file's properties. */
+export async function paperTitle(pdf) {
+  const found = titleLines((await textLines(await pdf.getPage(1))).filter(longEnough));
   const shouting = found.length > 0 && found.every((l) => l.text === l.text.toUpperCase());
   let title = joinLines(shouting ? found.map((l) => ({ text: l.text.toLowerCase() })) : found).replace(/[\s*∗†‡§¶\d]+$/, '');
   if (shouting) {
@@ -142,6 +149,140 @@ export async function referenceText(pdf) {
   return ''; // no reference list: searching the whole paper would find mere mentions
 }
 
+// ───────────────────────── Who wrote it, when and where ─────────────────────────
+
+const ACCENTS = { '´': '\u0301', '`': '\u0300', '¨': '\u0308', 'ˆ': '\u0302', '˜': '\u0303', 'ˇ': '\u030C', '˛': '\u0328', '˚': '\u030A', '˙': '\u0307', '˘': '\u0306' };
+/** LaTeX often prints an accent as a letter of its own: "P´erez", "M ˛adry". */
+export const joinAccents = (s) => s
+  .replace(/(\p{L}) ?([´`¨ˆ˜ˇ˛˚˙˘]) ?(\p{Ll})/gu, (_, a, mark, b) => a + (b === 'ı' ? 'i' : b) + ACCENTS[mark])
+  .replace(/(^|\s)([´`¨ˆ˜ˇ˚˙]) ?(\p{Lu})/gu, (_, a, mark, b) => a + b + ACCENTS[mark])
+  .normalize('NFC');
+
+const AFFILIATION = /@|https?:|www\.|[{}]|universit|institut|school|college|academ|department|\bdept\b|faculty|laborator|\blabs?\b|cent(er|re)\b|research|hospital|corporation|\b(inc|ltd|llc|gmbh|corp|group|company|technolog(y|ies)|sciences?|engineering|google|deepmind|openai|microsoft|facebook|meta|nvidia|amazon|apple|baidu|tencent|alibaba|adobe|intel|ibm|samsung|huawei|anthropic|street|avenue|road|usa|china|canada|germany|france|india|japan|korea|singapore|australia|switzerland|kingdom)\b/i;
+const PLACE = /^(new (york|jersey|haven|delhi|zealand)|hong kong|los angeles|san (francisco|diego|jose)|tel aviv|mountain view|palo alto|menlo park|ann arbor|south (korea|africa)|saudi arabia|united (states|kingdom)|equal contribution|corresponding author|member|senior member|fellow)$/i;
+const PARTICLE = /^(van|von|der|den|de|del|della|di|da|dos|du|la|le|el|al|bin|ibn|ter|ten|ben)$/i;
+
+/** "Ian J. Goodfellow" yes; "Google Brain", "KU Leuven", "ear" no. */
+function personName(words) {
+  let s = words.replace(/\s+/g, ' ').trim().replace(/^[^\p{L}]+|[^\p{L}.]+$/gu, '');
+  const parts = s.split(' ');
+  if (parts.length < 2 || parts.length > 5 || s.length > 45 || AFFILIATION.test(s) || PLACE.test(s)) return '';
+  if (s.length > 5 && s === s.toUpperCase() && !parts.every((w) => w.length < 4)) { // a name in capitals
+    s = s.toLowerCase().replace(/(^|[\s'’-])(\p{L})/gu, (_, a, b) => a + b.toUpperCase());
+    return personName(s);
+  }
+  if (!parts.every((w, i) => /^\p{Lu}[\p{L}'’.-]*$/u.test(w) && !/^\p{Lu}{2,}/u.test(w) || (i && PARTICLE.test(w)))) return '';
+  return parts.at(-1).replace('.', '').length > 1 ? s : '';
+}
+
+/** "Ludwig van Beethoven" -> "van Beethoven, Ludwig" */
+function lastFirst(name) {
+  const parts = name.split(' ');
+  let i = parts.length - 1;
+  while (i > 1 && PARTICLE.test(parts[i - 1])) i--;
+  return `${parts.slice(i).join(' ')}, ${parts.slice(0, i).join(' ')}`;
+}
+
+const namesIn = (text) => text.split(/[,;&·•|]|\band\b/).map(personName).filter(Boolean);
+
+/** A line with a comma wherever there is a footnote mark or a wide gap, since those separate names too. */
+function nameLine(line) {
+  return joinAccents(line.items.map((it, i) => {
+    const before = line.items[i - 1];
+    const apart = it.h < line.h * 0.8 || (before && it.x - (before.x + before.w) > line.h * 0.8);
+    return (apart ? ',' : '') + (it.h < line.h * 0.8 ? ',' : line.text.slice(it.at, line.items[i + 1]?.at));
+  }).join('')).replace(/[\d*∗†‡§¶⋆♠♣♦♥♯#]+/g, ',');
+}
+
+/** The names between the title and the abstract. */
+function authorsOn(lines) {
+  const title = titleLines(lines);
+  const from = lines.indexOf(title.at(-1)) + 1;
+  const abstract = lines.findIndex((l, i) => i >= from && /^(abstract|summary|a b s t r a c t)\b/i.test(l.text.trim()));
+  const names = [];
+  let size = 0;
+  let last = null;
+  let address = false; // below a name come its institute, city and mail, until the next column or row
+  for (const l of lines.slice(from, abstract < 0 ? from + 24 : Math.min(abstract, from + 60))) {
+    if (size && Math.abs(l.h - size) > size * 0.06 && !AFFILIATION.test(l.text)) continue; // names share a size; words in a figure rarely do
+    if (last && (l.y > last.y + 2 || last.y - l.y > l.h * 1.8 || /@/.test(last.text))) address = false;
+    last = l;
+    if (AFFILIATION.test(l.text)) { address = true; continue; }
+    if (address) continue;
+    const found = namesIn(nameLine(l));
+    if (found.length) size ||= l.h;
+    names.push(...found);
+  }
+  return [...new Set(names)];
+}
+
+const VENUES = [
+  [/Published as a conference paper at ICLR (\d{4})/, () => ({ booktitle: 'International Conference on Learning Representations (ICLR)' })],
+  [/Workshop track\s*[-–]\s*ICLR (\d{4})/, () => ({ booktitle: 'ICLR Workshop Track' })],
+  [/(Proceedings of the \d+\w+ International Conference on Machine Learning),.{0,60}?PMLR (\d+), (\d{4})/, (m) => ({ booktitle: m[1], series: 'PMLR', volume: m[2], year: m[3] })],
+  [/Conference on Neural Information Processing Systems \((?:NIPS|NeurIPS) (\d{4})\)/, () => ({ booktitle: 'Advances in Neural Information Processing Systems' })],
+  [/Copyright ?© ?(\d{4}),? Association for the Advancement of Artificial Intelligence/, () => ({ booktitle: 'Proceedings of the AAAI Conference on Artificial Intelligence' })],
+];
+
+/**
+ * What a reference to this paper needs, as far as the PDF tells:
+ * { title, authors: ['Last, First'], year, doi, arxiv, category, venue: { booktitle, … } }
+ */
+export async function citeFacts(pdf, fileName = '') {
+  const page = await pdf.getPage(1);
+  const lines = await textLines(page);
+  const { info } = await pdf.getMetadata().catch(() => ({ info: {} }));
+  const raw = (await page.getTextContent()).items.filter((it) => it.str?.trim());
+  const text = joinLines(lines);
+
+  let title = joinAccents(await paperTitle(pdf));
+  const named = (info?.Title || '').replace(/\s+/g, ' ').trim();
+  if (named && squash(named) === squash(title)) title = named; // the same words, with their own capitals
+
+  // The file's properties are tidier than the page, but only when they are about this paper.
+  const shown = authorsOn(lines.filter(longEnough));
+  const given = [...new Set(namesIn(joinAccents(info?.Author || '')))];
+  const same = (a, b) => squash(a) === squash(b);
+  const names = given.length >= Math.max(1, shown.length) && (!shown.length || given.some((g) => shown.some((s) => same(g, s)))) ? given : shown;
+
+  // arXiv prints its stamp sideways in the margin. Other numbers on the page belong to other papers.
+  const margin = raw.filter((it) => Math.abs(it.transform[1]) > Math.abs(it.transform[0])).map((it) => it.str).join(' ');
+  const [, arxiv, category] = margin.match(/arXiv:\s*(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7})(?:v\d+)?(?:\s*\[([\w.-]+)\])?/) ?? [];
+  const doi = text.match(/(?:doi(?:\.org\/|:|\s)\s*)(10\.\d{4,9}\/[^\s"<>,;]+)/i)?.[1].replace(/[.)\]]+$/, '');
+
+  let venue = null;
+  let year = '';
+  for (const [pattern, read] of VENUES) {
+    const m = text.match(pattern);
+    if (m) { ({ year = m[1], ...venue } = read(m)); break; }
+  }
+  if (!venue && !arxiv && /^IEEE.* Conference on /.test(info?.Subject || '')) venue = { booktitle: info.Subject.trim() };
+  const short = arxiv?.match(/^(\d\d)\d\d\.|\/(\d\d)/);
+  year ||= short ? String((+(short[1] ?? short[2]) > 90 ? 1900 : 2000) + +(short[1] ?? short[2])) : '';
+  year ||= text.match(/(?:©|Copyright|\(c\))\s*(?:\w+\s){0,2}((?:19|20)\d\d)\b/i)?.[1]
+    ?? info?.CreationDate?.match(/D:((?:19|20)\d\d)/)?.[1]
+    ?? fileName.match(/(?<!\d)((?:19|20)\d\d)(?!\d)/)?.[1]
+    ?? fileName.match(/[A-Z]{3,}[ _'-]?(\d\d)(?!\d)/)?.[1]?.replace(/^/, '20') ?? '';
+
+  return { title, authors: names.map(lastFirst), year, doi: doi || '', arxiv: arxiv || '', category: category || '', venue };
+}
+
+/** The number printed on a page, which is what a citation should give. Falls back to counting pages. */
+export async function printedPage(pdf, page) {
+  const label = (await pdf.getPageLabels().catch(() => null))?.[page];
+  if (/^\d+$/.test(label || '') && Number(label) !== page + 1) return label;
+  const shifts = new Map(); // how far the printed number is from the count, as seen on the pages around
+  for (let n = Math.max(0, page - 2); n <= Math.min(pdf.numPages - 1, page + 2); n++) {
+    const pdfPage = await pdf.getPage(n + 1);
+    const [, low, , high] = pdfPage.view;
+    const edge = (high - low) * 0.09;
+    const seen = new Set((await textLines(pdfPage))
+      .filter((l) => /^\d{1,5}$/.test(l.text.trim()) && (l.y < low + edge || l.y > high - edge)).map((l) => Number(l.text.trim()) - n - 1));
+    for (const s of seen) shifts.set(s, (shifts.get(s) || 0) + 1);
+  }
+  const [shift, times] = [...shifts].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
+  return String(page + 1 + (times >= 2 ? shift : 0));
+}
 // ───────────────────────── Citations ─────────────────────────
 
 /** Finds which references a piece of text cites: { label, text, page, y }. */
