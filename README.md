@@ -2,11 +2,9 @@
 
 **Read, draw on and think through PDFs, right inside VS Code.**
 
-Circe is a VS Code extension for people who read a lot of papers. Highlight in any color you like, cover pages in rainbows, butterflies and sticky notes, keep a notebook beside the PDF, and see how all your papers connect.
+Circe is a VS Code extension for people who read a lot of papers. See how your papers connect, down to the exact sentences, and which one answers another's gaps. Keep a notebook beside the PDF, cite straight into your draft, and highlight in any color you like, with butterflies if you want them.
 
-![Circe in action: highlighting in rainbow colors, butterfly tape, and star, cloud, cat and heart sticky notes](docs/demo-pretty.gif)
-
-![A paper with rainbow highlights, themed tape, sticky notes and typed text, and the notebook beside it](docs/editor.png)
+![The Research Library adding a paper from a link, connecting papers, showing where they cite each other, finding gaps and comparing notes](docs/demo-research.gif)
 
 ## Why I made this
 
@@ -18,26 +16,6 @@ I'll keep updating it and adding more. If there's something you wish it did, [te
 
 ## What it does
 
-**Make it pretty**
-- Highlighters and pens in every color, plus 16 rainbows and gradients, or mix your own
-- 15 themes for tape, highlights, sticker lines and sticky notes: butterflies, cherry blossom, wildflowers, pocket monsters, super heroes, wizard school, power girls, hearts, bows, cat paws and more
-- Sticky notes in eight shapes, including star, heart, cloud, flower and cat. Move, resize and turn them. They start plain; add stickers when you want them
-- Light mode, dark mode, and white, sepia or dark pages
-
-**Take notes**
-- A notebook attached to the PDF: send sentences or paragraphs to it and write underneath, or add your own text, pictures and stickers
-- Plain text anywhere on the page: click and type, in any color and size
-- Comments on any words, highlight or drawing. They stay hidden until you want them; press `M` and they appear beside the page
-- Screenshots of any part of a page, joined into one image if you like
-- Math in your notes: write `$x^2$` and it is shown as a formula
-
-![Sending a sentence to the notebook, writing with math, and saving an equation as a card](docs/demo-notes.gif)
-
-**Write**
-- **Cite** a sentence straight into your LaTeX or Markdown draft, with its page, while Circe keeps your `.bib` file filled in. Or copy it for Overleaf or Word
-
-![A quote cited in a LaTeX draft, with the new entry in its .bib file, beside the paper it comes from](docs/cite.png)
-
 **Do research**
 - Add a paper from a link: paste an arXiv link, a DOI or the page of a paper, and it lands in your folder
 - Cards for equations, figures, methods, terms, questions and experiment ideas
@@ -48,13 +26,35 @@ I'll keep updating it and adding more. If there's something you wish it did, [te
 - Gaps: which paper says what an earlier one couldn't do, and how it solves that
 - A Research Library across all your papers: a relationship map, searchable collections with a glossary, and side-by-side comparison
 
-![The Research Library adding a paper from a link, connecting papers, showing where they cite each other, finding gaps and comparing notes](docs/demo-research.gif)
-
 ![The relationship map, with papers connected by labelled arrows](docs/map.png)
 
 Click an arrow, and Circe shows every place where one paper cites the other:
 
 ![The side panel listing the sentences in which one paper cites the other, with their pages](docs/where.png)
+
+**Take notes**
+- A notebook attached to the PDF: send sentences or paragraphs to it and write underneath, or add your own text, pictures and stickers
+- Plain text anywhere on the page: click and type, in any color and size
+- Comments on any words, highlight or drawing. They stay hidden until you want them; press `M` and they appear beside the page
+- Screenshots of any part of a page, joined into one image if you like
+- Math in your notes: write `$x^2$` and it is shown as a formula
+
+![Sending a sentence to the notebook, writing with math, and saving an equation as a card](docs/demo-notes.gif)
+
+![A paper with rainbow highlights, themed tape, sticky notes and typed text, and the notebook beside it](docs/editor.png)
+
+**Write**
+- **Cite** a sentence straight into your LaTeX or Markdown draft, with its page, while Circe keeps your `.bib` file filled in. Or copy it for Overleaf or Word
+
+![A quote cited in a LaTeX draft, with the new entry in its .bib file, beside the paper it comes from](docs/cite.png)
+
+**Make it pretty**
+- Highlighters and pens in every color, plus 16 rainbows and gradients, or mix your own
+- 15 themes for tape, highlights, sticker lines and sticky notes: butterflies, cherry blossom, wildflowers, pocket monsters, super heroes, wizard school, power girls, hearts, bows, cat paws and more
+- Sticky notes in eight shapes, including star, heart, cloud, flower and cat. Move, resize and turn them. They start plain; add stickers when you want them
+- Light mode, dark mode, and white, sepia or dark pages
+
+![Circe in action: highlighting in rainbow colors, butterfly tape, and star, cloud, cat and heart sticky notes](docs/demo-pretty.gif)
 
 Everything you add to a PDF is saved **inside the PDF**. There is no account, and Circe doesn't send your papers anywhere. It goes online for two things only, and only when you ask: to [add a paper from a link](#add-a-paper-from-a-link), and to [get the details of a paper](#cite-while-you-write) you want to cite.
 
