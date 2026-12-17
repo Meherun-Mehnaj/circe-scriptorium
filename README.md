@@ -4,9 +4,9 @@
 
 Circe is a VS Code extension for people who read a lot of papers. Highlight in any color you like, cover pages in rainbows, butterflies and sticky notes, keep a notebook beside the PDF, and see how all your papers connect.
 
-![Circe in action: highlighting in rainbow colors, butterfly tape, and star, cloud, cat and heart sticky notes](docs/demo-pretty.gif)
+![Circe in action: highlighting in rainbow colors, butterfly tape, star, cloud, cat and heart sticky notes, turning a note, and typing on the page](docs/demo-pretty.gif)
 
-![A paper with rainbow highlights, themed tape and sticky notes, and the notebook beside it](docs/editor.png)
+![A paper with rainbow highlights, themed tape, sticky notes and typed text, and the notebook beside it](docs/editor.png)
 
 ## Why I made this
 
@@ -48,7 +48,7 @@ I'll keep updating it and adding more. If there's something you wish it did, [te
 - Gaps: which paper says what an earlier one couldn't do, and how it solves that
 - A Research Library across all your papers: a relationship map, searchable collections with a glossary, and side-by-side comparison
 
-![The Research Library connecting papers, showing where they cite each other, finding gaps and comparing notes](docs/demo-research.gif)
+![The Research Library adding a paper from a link, connecting papers, showing where they cite each other, finding gaps and comparing notes](docs/demo-research.gif)
 
 ![The relationship map, with papers connected by labelled arrows](docs/map.png)
 
