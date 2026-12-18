@@ -2,6 +2,7 @@
 import * as pdfjsLib from './pdfjs/pdf.min.mjs';
 import { Reading, showOverview } from './reading.js';
 import { citeFacts, joinAccents, paperTitle, pdfOpener, printedPage, referenceText, renderLatex, renderText, squash } from './research.js';
+import { plain } from './richtext.js';
 
 const { TAGS, clamp } = globalThis.Circe;
 const vscode = acquireVsCodeApi();
@@ -43,10 +44,13 @@ const fileName = (key) => key.split('/').pop().replace(/\.pdf$/i, '');
 const titleOf = (key) => papers.get(key)?.title || fileName(key);
 const wordsOf = (m) => (m.kind === 'block' ? m.text : m.comment) || '';
 const quoteOf = (m) => (m.kind === 'block' ? m.quote : m.text) || '';
+/** Notebook text is formatted; notes and comments on the page are plain. */
+const showWords = (node, m) => renderText(node, wordsOf(m), m.kind === 'block');
+const plainWords = (m) => (m.kind === 'block' ? plain(wordsOf(m)) : wordsOf(m));
 
 function kindOf(m) {
   if (m.tag) return m.tag;
-  if (/\?\s*$/.test(wordsOf(m))) return 'question';
+  if (/\?\s*$/.test(plainWords(m))) return 'question';
   return m.kind === 'block' || m.comment ? 'note' : 'highlight';
 }
 
@@ -97,7 +101,7 @@ function cardNode({ paper, m, kind }, { showPaper = true } = {}) {
   }
   if (m.latex?.trim()) node.append(renderLatex(m.latex));
   if (quoteOf(m)) node.append(make('blockquote', '', quoteOf(m)));
-  if (wordsOf(m)) node.append(renderText(make('div', 'words'), wordsOf(m)));
+  if (wordsOf(m)) node.append(showWords(make('div', 'words'), m));
   const foot = make('footer');
   const page = m.page >= 0 ? `page ${m.page + 1}` : 'notebook';
   const go = make('button', 'go', showPaper ? `${titleOf(paper.key)}, ${page}` : page[0].toUpperCase() + page.slice(1));
@@ -128,7 +132,7 @@ function cardNode({ paper, m, kind }, { showPaper = true } = {}) {
 function shownCards() {
   const find = $('search').value.trim().toLowerCase();
   return allCards().filter(({ paper, m, kind }) => (state.tag === 'all' || kind === state.tag) && (!state.from || paper.key === state.from)
-    && (!find || [m.title, wordsOf(m), quoteOf(m), m.latex, paper.title, paper.key].some((s) => s?.toLowerCase().includes(find))));
+    && (!find || [m.title, plainWords(m), quoteOf(m), m.latex, paper.title, paper.key].some((s) => s?.toLowerCase().includes(find))));
 }
 
 /** Terms and methods are grouped by name, so one that turns up in several papers is seen as one. Everything else by paper. */
@@ -380,8 +384,8 @@ function nodeContent(key) {
       node.append(img);
     }
     if (m.latex?.trim()) node.append(renderLatex(m.latex));
-    const said = wordsOf(m) || (m.title || m.image ? '' : quoteOf(m));
-    if (said) node.append(renderText(make('div', 'words'), said));
+    if (wordsOf(m)) node.append(showWords(make('div', 'words'), m));
+    else if (!m.title && !m.image && quoteOf(m)) node.append(renderText(make('div', 'words'), quoteOf(m)));
   } else {
     node.append(make('div', 'name', titleOf(key)));
     if (paper.title) node.append(make('div', 'where', fileName(key)));

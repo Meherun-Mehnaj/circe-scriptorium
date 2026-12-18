@@ -1,6 +1,7 @@
 import * as pdfjsLib from './pdfjs/pdf.min.mjs';
 import { Reading, showOverview } from './reading.js';
 import { captionNear, Citations, citeFacts, hasMath, joinAccents, pdfOpener, printedPage, renderLatex, renderText } from './research.js';
+import { HIGHLIGHTS, plain, render, TEXT_COLORS, toMarkdown } from './richtext.js';
 
 const R = globalThis.Circe;
 const { clamp, round } = R;
@@ -1460,7 +1461,11 @@ function addBlock(fields, stay = false) {
   if (stay) return;
   const node = blockNodes.get(block.id).node;
   node.scrollIntoView({ block: 'nearest' });
-  setTimeout(() => (node.querySelector('input.title:not([data-filled])') ?? node.querySelector('textarea'))?.focus({ preventScroll: true }));
+  setTimeout(() => {
+    const title = node.querySelector('input.title:not([data-filled])');
+    if (title) title.focus({ preventScroll: true });
+    else { const area = node.querySelector('.rich'); if (area) focusEnd(area); }
+  });
 }
 
 async function addQuote(page, quads, quote, stops, card = {}, stay = false) {
@@ -1589,8 +1594,9 @@ function moveBlock(block, step) {
 
 function deleteBlock(id) {
   const isNew = unsaved.get(id) === null;
+  const block = unsaved.get(id) ?? marks.get(id); // as VS Code last heard of it, so one undo brings back the words too
+  unsaved.delete(id);
   if (!isNew) saveBook();
-  const block = marks.get(id);
   remove(id);
   if (!isNew) commit('Delete from notebook', [{ id, before: block, after: null }]);
 }
@@ -1608,7 +1614,9 @@ function typeInto(id, key, value) {
 function leaveBlock(id) {
   setTimeout(() => {
     if (blockNodes.get(id)?.node.contains(document.activeElement) || !document.hasFocus()) return;
-    if (unsaved.get(id) === null && marks.has(id) && !written(marks.get(id))) remove(id); // opened but never used
+    const b = marks.get(id);
+    if (unsaved.get(id) === null && b && !written(b)) remove(id); // opened but never used
+    else if (b?.type === 'text' && !b.tag && !written(b)) deleteBlock(id); // written in once, emptied since: no empty cells left behind
     else saveBook();
   });
 }
@@ -1697,22 +1705,55 @@ function renderBlock(block) {
   }
   if (tag === 'equation' || block.latex) node.append(latexField(block));
   if (block.type !== 'sticker') {
-    const area = make('textarea', '');
-    area.value = block.text;
-    area.rows = 1;
-    area.readOnly = !!locked;
-    area.placeholder = PROMPTS[tag] || { quote: 'Write about this…', image: 'Add a caption…', text: 'Write anything… $x^2$ becomes math' }[block.type];
-    area.setAttribute('aria-label', area.placeholder);
+    // Formatted as you type, and kept as Markdown.
+    const area = make('div', 'rich formatted');
+    area.contentEditable = locked ? 'false' : 'true';
+    area.spellcheck = true;
+    area.setAttribute('role', 'textbox');
+    area.setAttribute('aria-multiline', 'true');
+    area.dataset.placeholder = PROMPTS[tag] || { quote: 'Write about this…', image: 'Add a caption…', text: 'Write anything… $x^2$ becomes math' }[block.type];
+    area.setAttribute('aria-label', area.dataset.placeholder);
+    area.append(render(block.text));
+    let text = block.text;
+    const blank = () => area.classList.toggle('blank', !area.textContent.trim() && !area.querySelector('li, h1, h2, h3, h4'));
+    blank();
     const shown = make('div', 'shown'); // the text with its math rendered, while it isn't being edited
     const show = () => {
-      const math = hasMath(area.value) && document.activeElement !== area;
-      if (math) renderText(shown, area.value);
+      const math = hasMath(text) && document.activeElement !== area;
+      if (math) renderText(shown, text, true);
       shown.hidden = !math;
       area.hidden = math;
     };
-    shown.addEventListener('click', () => { shown.hidden = true; area.hidden = false; area.focus(); });
-    area.addEventListener('input', () => typeInto(id, 'text', area.value));
-    area.addEventListener('blur', () => { setTimeout(show); leaveBlock(id); });
+    shown.addEventListener('click', () => { shown.hidden = true; area.hidden = false; focusEnd(area); });
+    area.addEventListener('keydown', (e) => keyInCell(e, area, id));
+    area.addEventListener('input', (e) => {
+      if (e.inputType === 'insertText' && e.data === ' ' && lineShortcut(area)) return; // it changes the text again
+      text = toMarkdown(area, getComputedStyle(area).color);
+      blank();
+      typeInto(id, 'text', text);
+      placeFormatBar();
+    });
+    area.addEventListener('focus', () => showFormatBar(area));
+    area.addEventListener('blur', () => { setTimeout(show); leaveBlock(id); hideFormatBarSoon(); });
+    area.addEventListener('paste', (e) => {
+      if (pictures(e.clipboardData).length) return; // a picture becomes a block of its own
+      e.preventDefault();
+      const lines = e.clipboardData.getData('text/plain').split(/\r?\n/);
+      const html = lines.map((l) => l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')).join('<br>');
+      // VS Code pastes with an editing command, and the page refuses one command inside another: insert once it's done.
+      setTimeout(() => {
+        if (document.activeElement !== area) return;
+        if (lines.length > 1) document.execCommand('insertHTML', false, html); // one step to undo, lines kept
+        else document.execCommand('insertText', false, lines[0]);
+      });
+    });
+    area.addEventListener('drop', (e) => {
+      if (e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault();
+      const at = document.caretRangeFromPoint(e.clientX, e.clientY);
+      if (at) { getSelection().removeAllRanges(); getSelection().addRange(at); }
+      document.execCommand('insertText', false, e.dataTransfer.getData('text/plain'));
+    });
     show();
     node.append(area, shown);
   }
@@ -1751,12 +1792,288 @@ function latexField(block) {
   return box;
 }
 
+// ───────────────────────── Moving between cells ─────────────────────────
+
+/** The writing area of the nearest block before (-1) or after (1) this one that has one. */
+function neighbourArea(id, step) {
+  const list = blocks();
+  for (let i = list.findIndex((b) => b.id === id) + step; i >= 0 && i < list.length; i += step) {
+    const area = blockNodes.get(list[i].id)?.node.querySelector('.rich');
+    if (area) return area;
+  }
+  return null;
+}
+
+/** Put the caret at the start or the end of a cell. */
+function enterCell(area, atEnd) {
+  if (area.hidden) { // its math was drawn: show the text to edit instead
+    area.hidden = false;
+    const shown = area.nextElementSibling;
+    if (shown?.classList.contains('shown')) shown.hidden = true;
+  }
+  area.focus({ preventScroll: true });
+  const range = document.createRange();
+  range.selectNodeContents(area);
+  range.collapse(!atEnd);
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
+  area.scrollIntoView({ block: 'nearest' });
+}
+
+/** Whether the caret is on the first (-1) or the last (1) line of its cell. */
+function caretAtEdge(area, step) {
+  const sel = getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed) return false;
+  const range = sel.getRangeAt(0);
+  let rect = range.getClientRects()[0];
+  if (!rect) {
+    const n = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer.childNodes[range.startOffset] ?? range.startContainer : range.startContainer.parentElement;
+    rect = (n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement).getBoundingClientRect();
+  }
+  const box = area.getBoundingClientRect();
+  return step < 0 ? rect.top - box.top < 14 : box.bottom - rect.bottom < 14;
+}
+
+const emptyCell = (area, id) => {
+  const b = marks.get(id);
+  return b?.type === 'text' && !b.tag && !b.title && !b.latex && !area.textContent && !area.querySelector('li, h1, h2, h3, h4');
+};
+
+function keyInCell(e, area, id) {
+  if (e.isComposing || locked || e.ctrlKey || e.metaKey || e.altKey) return;
+  // Backspace in an empty cell removes it and goes on writing in the one above.
+  if (e.key === 'Backspace' && emptyCell(area, id)) {
+    e.preventDefault();
+    const to = neighbourArea(id, -1) ?? neighbourArea(id, 1);
+    const atEnd = to === neighbourArea(id, -1);
+    deleteBlock(id);
+    if (to) enterCell(to, atEnd);
+    return;
+  }
+  // Up from the first line and down from the last go on to the next cell.
+  if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey) {
+    const step = e.key === 'ArrowUp' ? -1 : 1;
+    const to = caretAtEdge(area, step) && neighbourArea(id, step);
+    if (to) { e.preventDefault(); enterCell(to, step < 0); }
+  }
+}
+
+/** "# ", "## "…, "- " or "1. " at the start of a line make a heading or a list, as in other writing apps. */
+function lineShortcut(area) {
+  const sel = getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed) return false;
+  const caret = sel.getRangeAt(0);
+  const node = caret.startContainer;
+  if (node.nodeType !== Node.TEXT_NODE || !area.contains(node)) return false;
+  // the box the line is in: a line of its own, or the cell
+  let box = node.parentNode;
+  while (box !== area && !/^(DIV|P|LI|H\d)$/.test(box.tagName)) box = box.parentNode;
+  if (box !== area && !/^(DIV|P)$/.test(box.tagName)) return false; // a list or a heading already
+  let top = node;
+  while (top.parentNode !== box) top = top.parentNode;
+  // the line starts after the last box or line break before the words
+  let prev = top.previousSibling;
+  while (prev && !(prev.nodeType === Node.ELEMENT_NODE && /^(DIV|P|H\d|UL|OL|BR)$/.test(prev.tagName))) prev = prev.previousSibling;
+  const before = document.createRange();
+  if (prev) before.setStartAfter(prev); else before.setStart(box, 0);
+  before.setEnd(caret.startContainer, caret.startOffset);
+  const m = before.toString().replace(/\u00a0/g, ' ').match(/^(#{1,4}|[-*]|1[.)]) $/);
+  if (!m) return false;
+  sel.removeAllRanges();
+  sel.addRange(before);
+  document.execCommand('delete');
+  if (m[1].startsWith('#')) format('formatBlock', `h${m[1].length}`);
+  else format(m[1] === '-' || m[1] === '*' ? 'insertUnorderedList' : 'insertOrderedList');
+  return true;
+}
+
+function focusEnd(area) {
+  area.focus({ preventScroll: true });
+  const range = document.createRange();
+  range.selectNodeContents(area);
+  range.collapse(false);
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
+}
+
+// ───────────────────────── Formatting in the notebook ─────────────────────────
+
+let writing = null; // the notebook text being written in
+let picking = null; // { area, range } while the system's color picker is open
+const fmtBar = document.createElement('div');
+fmtBar.id = 'fmtBar';
+fmtBar.hidden = true;
+fmtBar.setAttribute('role', 'toolbar');
+fmtBar.setAttribute('aria-label', 'Formatting');
+const fmtMenu = document.createElement('div');
+fmtMenu.id = 'fmtMenu';
+fmtMenu.hidden = true;
+document.body.append(fmtBar, fmtMenu);
+
+const STYLES = [['div', 'Normal text'], ['h1', 'Heading 1'], ['h2', 'Heading 2'], ['h3', 'Heading 3'], ['h4', 'Heading 4']];
+
+/** A formatting command on the selected words, or on what is typed next. */
+function format(command, value) {
+  if (!writing) return;
+  writing.focus({ preventScroll: true });
+  document.execCommand('styleWithCSS', false, command === 'foreColor' || command === 'hiliteColor');
+  document.execCommand(command, false, value);
+  document.execCommand('styleWithCSS', false, false);
+  fmtMenu.hidden = true;
+  refreshFormatBar();
+}
+
+function fmtButton(label, title, run, wrap) {
+  const b = document.createElement('button');
+  b.title = title;
+  b.setAttribute('aria-label', title);
+  if (wrap) { const w = document.createElement(wrap); w.textContent = label; b.append(w); } else b.textContent = label;
+  b.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the selection
+  b.addEventListener('click', run);
+  fmtBar.append(b);
+  return b;
+}
+
+/** A small menu under a button of the bar. */
+function openFmtMenu(button, items) {
+  if (!fmtMenu.hidden && fmtMenu.dataset.for === button.title) { fmtMenu.hidden = true; return; }
+  fmtMenu.replaceChildren(...items);
+  for (const b of fmtMenu.querySelectorAll('button')) b.addEventListener('pointerdown', (e) => e.preventDefault());
+  fmtMenu.dataset.for = button.title;
+  fmtMenu.hidden = false;
+  const r = button.getBoundingClientRect();
+  fmtMenu.style.left = `${clamp(r.left, 4, innerWidth - fmtMenu.offsetWidth - 4)}px`;
+  fmtMenu.style.top = `${r.bottom + 4 + fmtMenu.offsetHeight < innerHeight ? r.bottom + 4 : r.top - fmtMenu.offsetHeight - 4}px`;
+}
+
+function swatches(colors, first, run) {
+  const row = document.createElement('div');
+  row.className = 'fmtSwatches';
+  for (const [name, color] of [first, ...colors]) {
+    const b = document.createElement('button');
+    b.title = name;
+    b.setAttribute('aria-label', name);
+    b.className = color ? 'swatch' : 'swatch none';
+    if (color) b.style.background = color;
+    else b.textContent = name;
+    b.addEventListener('click', () => run(color));
+    row.append(b);
+  }
+  // any other color, from the system's color picker
+  const custom = document.createElement('label');
+  custom.className = 'fmtCustom';
+  custom.title = 'Custom color';
+  const input = document.createElement('input');
+  input.type = 'color';
+  input.value = colors[0][1];
+  custom.append(input, 'Custom…');
+  custom.addEventListener('pointerdown', () => { // before the words lose the focus
+    const sel = getSelection();
+    picking = writing && sel.rangeCount ? { area: writing, range: sel.getRangeAt(0).cloneRange() } : null;
+  });
+  input.addEventListener('change', () => {
+    const was = picking;
+    picking = null;
+    if (!was?.area.isConnected) return;
+    writing = was.area;
+    was.area.focus({ preventScroll: true });
+    getSelection().removeAllRanges();
+    getSelection().addRange(was.range);
+    run(input.value);
+  });
+  row.append(custom);
+  return row;
+}
+
+const fmtStyle = fmtButton('Normal text', 'Text style', () => openFmtMenu(fmtStyle, STYLES.map(([tag, name]) => {
+  const b = document.createElement('button');
+  b.className = `fmtStyle ${tag}`;
+  b.textContent = name;
+  b.addEventListener('click', () => format('formatBlock', tag));
+  return b;
+})));
+fmtStyle.classList.add('fmtStyleButton');
+const fmtStates = [
+  ['bold', fmtButton('B', 'Bold (Ctrl+B)', () => format('bold'), 'b')],
+  ['italic', fmtButton('I', 'Italic (Ctrl+I)', () => format('italic'), 'i')],
+  ['underline', fmtButton('U', 'Underline (Ctrl+U)', () => format('underline'), 'u')],
+  ['strikeThrough', fmtButton('S', 'Strikethrough', () => format('strikeThrough'), 's')],
+];
+const fmtColor = fmtButton('A', 'Text color', () => openFmtMenu(fmtColor, [
+  swatches(TEXT_COLORS, ['Automatic', null], (c) => format('foreColor', c || getComputedStyle(writing).color)),
+]), 'span');
+fmtColor.classList.add('fmtColor');
+const fmtMark = fmtButton('ab', 'Highlight', () => openFmtMenu(fmtMark, [
+  swatches(HIGHLIGHTS, ['No highlight', null], (c) => format('hiliteColor', c || 'transparent')),
+]), 'mark');
+fmtMark.classList.add('fmtMark');
+fmtStates.push(
+  ['insertUnorderedList', fmtButton('•', 'Bulleted list', () => format('insertUnorderedList'))],
+  ['insertOrderedList', fmtButton('1.', 'Numbered list', () => format('insertOrderedList'))],
+);
+fmtButton('Tx', 'Clear formatting', () => { format('removeFormat'); format('hiliteColor', 'transparent'); format('formatBlock', 'div'); }).classList.add('fmtClear');
+
+function refreshFormatBar() {
+  if (!writing) return;
+  for (const [command, b] of fmtStates) b.setAttribute('aria-pressed', document.queryCommandState(command));
+  const block = document.queryCommandValue('formatBlock').toLowerCase();
+  fmtStyle.textContent = (STYLES.find(([tag]) => tag === block) ?? STYLES[0])[1];
+}
+
+function showFormatBar(area) {
+  writing = area;
+  placeFormatBar();
+}
+
+/** Only while words are selected, floating just above them, so it never covers what is being typed. */
+function placeFormatBar() {
+  if (picking) return; // the system's color picker is open: keep the bar and the menu as they are
+  const sel = getSelection();
+  const on = writing && !locked && !pointerHeld && sel.rangeCount && !sel.isCollapsed && writing.contains(sel.anchorNode) && writing.contains(sel.focusNode);
+  if (!on) {
+    if (!fmtBar.hidden || !fmtMenu.hidden) { fmtBar.hidden = true; fmtMenu.hidden = true; }
+    return;
+  }
+  const r = sel.getRangeAt(0).getBoundingClientRect();
+  const side = $('side').getBoundingClientRect();
+  const top = $('bookList').getBoundingClientRect().top;
+  const wasHidden = fmtBar.hidden;
+  fmtBar.hidden = false;
+  fmtBar.style.maxWidth = `${side.width - 12}px`;
+  const h = fmtBar.offsetHeight;
+  const w = fmtBar.offsetWidth;
+  fmtBar.style.left = `${clamp(r.left + r.width / 2 - w / 2, side.left + 6, side.right - w - 6)}px`;
+  fmtBar.style.top = `${r.top - h - 8 >= top ? r.top - h - 8 : r.bottom + 8}px`;
+  if (wasHidden) fmtMenu.hidden = true;
+  refreshFormatBar();
+}
+
+function hideFormatBarSoon() {
+  setTimeout(() => {
+    if (picking) return;
+    if (writing && writing === document.activeElement) return;
+    writing = null;
+    placeFormatBar();
+  });
+}
+
+// While a selection is being dragged, wait until the button is let go.
+let pointerHeld = false;
+addEventListener('pointerdown', (e) => { if (!fmtBar.contains(e.target) && !fmtMenu.contains(e.target)) { picking = null; pointerHeld = true; placeFormatBar(); } }, true);
+addEventListener('pointerup', () => { if (pointerHeld) { pointerHeld = false; setTimeout(placeFormatBar); } }, true);
+document.addEventListener('selectionchange', () => { if (writing) placeFormatBar(); });
+$('bookList').addEventListener('scroll', () => { if (!fmtBar.hidden) placeFormatBar(); }, { passive: true });
+fmtBar.addEventListener('pointerdown', (e) => e.preventDefault()); // a click between buttons doesn't end the writing
+
 const blockNodes = new Map(); // id -> { block, node }; a node is reused as long as its block is the same
 function refreshBook() {
   const list = blocks();
   const active = document.activeElement?.closest?.('.block') ? document.activeElement : null;
   const activeId = active && [...blockNodes].find(([, v]) => v.node.contains(active))?.[0];
-  const at0 = activeId ? [...blockNodes.get(activeId).node.querySelectorAll('textarea, input, select')] : [];
+  const FIELDS = 'textarea, input, select, .rich';
+  const at0 = activeId ? [...blockNodes.get(activeId).node.querySelectorAll(FIELDS)] : [];
+  const sel = getSelection();
+  const caret = active?.isContentEditable && sel.rangeCount ? [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset] : null;
   for (const id of blockNodes.keys()) if (!marks.has(id)) blockNodes.delete(id);
   const nodes = list.map((block) => {
     let entry = blockNodes.get(block.id);
@@ -1767,8 +2084,12 @@ function refreshBook() {
   if (now.length !== nodes.length || now.some((n, i) => n !== nodes[i])) {
     $('bookList').replaceChildren(...nodes); // this drops the focus, so put it back
     const nth = active && at0.indexOf(active);
-    const area = active?.matches('textarea, input') && blockNodes.get(activeId)?.node.querySelectorAll('textarea, input, select')[nth];
-    if (area) {
+    const area = active?.matches('textarea, input, .rich') && blockNodes.get(activeId)?.node.querySelectorAll(FIELDS)[nth];
+    if (area?.isContentEditable) {
+      area.focus({ preventScroll: true });
+      if (caret && area.contains(caret[0]) && area.contains(caret[2])) sel.setBaseAndExtent(...caret);
+      else focusEnd(area);
+    } else if (area) {
       area.focus({ preventScroll: true });
       area.setSelectionRange(active.selectionStart, active.selectionEnd);
     }
@@ -1823,7 +2144,19 @@ $('bookSticker').addEventListener('click', () => {
   }
 });
 // The free space below the last block is for writing too.
-$('bookList').addEventListener('click', (e) => { if (e.target === $('bookList')) { lastBlock = null; addBlock({ type: 'text' }); } });
+// Only below the last cell: a click in the gap between two cells shouldn't make a new one far below.
+let downOnList = false; // a selection dragged out of a cell ends in a click on the list: that is not a click on the space
+$('bookList').addEventListener('pointerdown', (e) => { downOnList = e.target === $('bookList'); });
+$('bookList').addEventListener('click', (e) => {
+  if (e.target !== $('bookList') || !downOnList || locked) return;
+  const last = $('bookList').lastElementChild;
+  if (last && e.clientY < last.getBoundingClientRect().bottom) return;
+  const b = blocks().at(-1);
+  const area = b && blockNodes.get(b.id)?.node.querySelector('.rich');
+  if (area && b.type === 'text' && !b.tag && !written(b)) { enterCell(area, true); return; } // an empty one is there already
+  lastBlock = null;
+  addBlock({ type: 'text' });
+});
 
 const pictures = (data) => [...(data?.files ?? [])].filter((f) => f.type.startsWith('image/'));
 addEventListener('paste', async (e) => {
@@ -1932,7 +2265,9 @@ function visit(mark) {
 }
 
 const made = (m) => m.created ?? (m.z > 1e12 ? Math.round(m.z) : 0); // z is the creation time for older marks
-const isQuestion = (m, text) => m.tag === 'question' || /\?\s*$/.test(text || '');
+const isQuestion = (m, text) => m.tag === 'question' || /\?\s*$/.test(saidIn(m, text));
+/** Notebook text without its formatting, for short mentions. */
+const saidIn = (m, text) => (m.kind === 'block' ? plain(text || '') : text || '');
 
 /** Everything that happened, oldest first: { t, type, mark, text, before }. */
 function happenings() {
@@ -1989,8 +2324,8 @@ const refreshTime = debounce(() => {
     const page = h.mark.kind === 'block' ? h.mark.source?.page : h.mark.page;
     add('span', 'where', `${when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })} · ${saidAs(h)}${h.n ? ` ${h.n} times` : ''}${page >= 0 && page !== undefined ? ` · page ${page + 1}` : ''}`);
     add('q', 'quote', h.type === 'new' ? (h.mark.kind === 'text' ? h.mark.text : h.mark.quote) : '');
-    add('del', 'comment', h.before);
-    add('span', 'comment', h.text);
+    add('del', 'comment', h.before && saidIn(h.mark, h.before));
+    add('span', 'comment', saidIn(h.mark, h.text));
     b.addEventListener('click', () => goToAny(h.mark));
     nodes.push(b);
   }
@@ -2006,8 +2341,8 @@ $('finished').addEventListener('click', () => {
   const first = list[0];
   const asked = list.filter((h) => isQuestion(h.mark, h.text));
   const said = [
-    first && `My first note was: “${first.text}”`,
-    asked.length && `I asked:\n${asked.map((h) => `- ${h.text}`).join('\n')}`,
+    first && `My first note was: “${saidIn(first.mark, first.text).replace(/\s*\n\s*/g, ' ').trim()}”`,
+    asked.length && `I asked:\n${asked.map((h) => `- ${saidIn(h.mark, h.text).replace(/\s*\n\s*/g, ' ').trim()}`).join('\n')}`,
     'Now I think: ',
   ].filter(Boolean);
   lastBlock = null;
@@ -2487,10 +2822,22 @@ $('findInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') find(
 
 const TOOL_KEYS = { v: 'select', t: 'text', h: 'marker', p: 'pen', e: 'eraser', n: 'note', w: 'words', x: 'snip', q: 'quote' };
 addEventListener('keydown', (e) => {
-  const typing = e.target.matches('input[type=text], textarea, select');
+  const typing = e.target.matches('input[type=text], textarea, select') || e.target.isContentEditable;
   const mod = e.ctrlKey || e.metaKey;
   // VS Code would undo the last mark; while typing, undo should undo the typing.
   if (typing && mod && /^[zy]$/i.test(e.key)) { e.stopImmediatePropagation(); return; }
+  // Bold, italic and underline in the notebook, instead of VS Code's side bar and panel.
+  if (e.target.isContentEditable && mod && !e.shiftKey && !e.altKey && /^[biu]$/i.test(e.key)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    format({ b: 'bold', i: 'italic', u: 'underline' }[e.key.toLowerCase()]);
+    return;
+  }
+  if (e.target.isContentEditable && e.key === 'Escape') {
+    if (!fmtMenu.hidden) fmtMenu.hidden = true; else e.target.blur();
+    e.stopImmediatePropagation();
+    return;
+  }
   if ((note || unsaved.size) && mod && e.key.toLowerCase() === 's') {
     // Keep the order: first the note, then the file.
     e.preventDefault();

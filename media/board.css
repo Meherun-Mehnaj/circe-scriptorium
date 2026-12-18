@@ -97,6 +97,18 @@ button.dot:hover:not(:disabled) { background: #ff6bd6; transform: scale(1.2); }
 .card2 img { display: block; max-width: 100%; max-height: 260px; margin: 6px auto; border-radius: 6px; background: #fff; }
 .card2 blockquote { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--line); font-style: italic; opacity: .9; }
 .card2 .words { white-space: pre-wrap; }
+/* Notebook text keeps its formatting; on the map a heading is only a little bigger. */
+.formatted { white-space: pre-wrap; }
+:is(#cardList, #table, .card2) .formatted :is(h1, h2, h3, h4) { margin: .35em 0 .1em; line-height: 1.3; font-weight: 650; }
+:is(#cardList, #table, .card2) .formatted > :first-child { margin-top: 0; }
+.card2 .formatted h1 { font-size: 1.45em; }
+.card2 .formatted h2 { font-size: 1.28em; }
+.card2 .formatted h3 { font-size: 1.14em; }
+.card2 .formatted h4 { font-size: 1.02em; }
+.formatted :is(ul, ol) { margin: .1em 0; padding-left: 1.4em; }
+.formatted span[style*="background-color"]:not([style*="transparent"]) { color: #1d1b26; border-radius: 3px; box-decoration-break: clone; }
+.node .formatted :is(h1, h2, h3, h4) { margin: 0; font-size: 1.08em; font-weight: 650; }
+.node .formatted :is(ul, ol) { margin: 0; }
 .card2 footer { display: flex; align-items: center; gap: 4px; margin: 6px -6px -4px; font-size: 12px; }
 .card2 footer .go { flex: 1; min-width: 0; text-align: left; opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card2 footer button { padding: 3px 6px; }

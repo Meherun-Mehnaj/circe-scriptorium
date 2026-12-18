@@ -34,6 +34,7 @@ Click an arrow, and Circe shows every place where one paper cites the other:
 
 **Take notes**
 - A notebook attached to the PDF: send sentences or paragraphs to it and write underneath, or add your own text, pictures and stickers
+- Format your notes: bold, italic, underline, colors, highlights, headings and lists
 - Plain text anywhere on the page: click and type, in any color and size
 - Comments on any words, highlight or drawing. They stay hidden until you want them; press `M` and they appear beside the page
 - Screenshots of any part of a page, joined into one image if you like

@@ -1,5 +1,27 @@
 # What's new
 
+## 1.5.2
+
+**Smoother writing in the notebook**
+- The formatting bar only appears when you select words, and it floats just above them. It no longer gets in the way while you type.
+- Press `Backspace` in an empty cell to remove it and carry on at the end of the cell above. A cell you empty and then leave disappears, and Undo brings it back.
+- Press `↑` on the first line or `↓` on the last line of a cell to move to the next cell.
+- Clicking the space between cells no longer makes a new cell. Clicking below the last cell does, unless an empty one is already there.
+- Shortcuts: type `# ` to `#### ` for headings, `- ` for a bulleted list, or `1. ` for a numbered list.
+- More colors: 16 text colors and 16 highlight colors, plus **Custom…** to pick any color you like.
+
+## 1.5.1
+
+- Pasting into the notebook works again. Pasted text keeps its line breaks, and Ctrl+Z takes the whole paste back in one step.
+
+## 1.5.0
+
+**Format your notebook**
+- Select words in the notebook and make them bold, italic, underlined or struck through, give them a color, or highlight them. Turn a line into a heading (four sizes), a bulleted list or a numbered list.
+- A small bar appears when you select words. `Ctrl+B`, `Ctrl+I` and `Ctrl+U` work too.
+- You see the formatting as you type. Underneath it is kept as Markdown, so an exported notebook keeps it, and the Research Library shows it on your cards.
+- Text you paste comes in as plain words, so it matches the rest of your note.
+
 ## 1.4.0
 
 **Text on the page**

@@ -1,5 +1,6 @@
 // Reading things out of papers (titles, captions, references) and rendering math.
 // Used by the PDF editor and by the Research Library.
+import { MATH, render } from './richtext.js';
 
 /** Returns a function that starts loading a PDF and gives pdf.js's loading task. */
 export function pdfOpener(pdfjsLib, base) {
@@ -23,11 +24,18 @@ export function pdfOpener(pdfjsLib, base) {
 
 // ───────────────────────── Math ─────────────────────────
 
-const MATH = /(\$\$[\s\S]+?\$\$|\$(?!\s)[^$\n]+?(?<!\s)\$)/;
 export const hasMath = (text) => MATH.test(text || '');
 
-/** Put text into an element, with $inline$ and $$display$$ LaTeX rendered. */
-export function renderText(node, text) {
+/** Put text into an element, with $inline$ and $$display$$ LaTeX rendered. `formatted`: notebook text, with its bold, colors, headings… */
+export function renderText(node, text, formatted = false) {
+  if (formatted) {
+    node.classList.add('formatted');
+    node.replaceChildren(render(text, (latex) => {
+      const display = latex.startsWith('$$') && latex.length > 4;
+      return renderLatex(latex.slice(display ? 2 : 1, display ? -2 : -1), display);
+    }));
+    return node;
+  }
   node.replaceChildren(...(text || '').split(MATH).filter(Boolean).map((part) => {
     const display = part.startsWith('$$') && part.length > 4;
     if (!display && !(MATH.test(part) && part.startsWith('$'))) return document.createTextNode(part);

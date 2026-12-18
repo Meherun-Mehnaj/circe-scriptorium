@@ -5,8 +5,8 @@
   --accent: var(--vscode-focusBorder, #4da3ff);
 }
 /* Not on everything: pdf.js sizes its page elements as content-box. */
-:is(#toolbar, #palette, #themes, #look, #findbar, #side, #margin, #noteEdit, #actions, #selBar, #refs, #tip, #toast, #snipBox, #brush),
-:is(#toolbar, #palette, #themes, #look, #findbar, #side, #margin, #noteEdit, #actions, #selBar, #refs) * { box-sizing: border-box; }
+:is(#toolbar, #palette, #themes, #look, #findbar, #side, #margin, #noteEdit, #actions, #selBar, #refs, #tip, #toast, #snipBox, #brush, #fmtBar, #fmtMenu),
+:is(#toolbar, #palette, #themes, #look, #findbar, #side, #margin, #noteEdit, #actions, #selBar, #refs, #fmtBar, #fmtMenu) * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
@@ -262,6 +262,59 @@ select {
 .block:is(:hover, :focus-within) > .blockTools { display: flex; }
 .blockTools button { padding: 1px 6px; line-height: 18px; }
 .block.sticker .blockTools { top: -20px; right: auto; left: 0; z-index: 2; }
+
+/* Writing in the notebook: formatted as you type */
+.block .rich {
+  position: relative; display: block; width: 100%; min-height: 28px; padding: 5px 8px; border-radius: 6px; cursor: text;
+  font-size: 13px; line-height: 1.5; border: 1px solid transparent; outline: none;
+}
+.block .rich:hover { border-color: var(--line); }
+.block .rich:focus { background: var(--vscode-input-background, rgba(128, 128, 128, .15)); outline: 1px solid var(--accent); }
+.rich.blank::before { content: attr(data-placeholder); position: absolute; left: 9px; top: 6px; opacity: .5; pointer-events: none; }
+.formatted { white-space: pre-wrap; overflow-wrap: anywhere; }
+.formatted :is(h1, h2, h3, h4) { margin: .4em 0 .15em; line-height: 1.3; font-weight: 650; }
+.formatted > :first-child { margin-top: 0; }
+.formatted h1 { font-size: 1.6em; }
+.formatted h2 { font-size: 1.36em; }
+.formatted h3 { font-size: 1.18em; }
+.formatted h4 { font-size: 1.04em; }
+.formatted :is(ul, ol) { margin: .15em 0; padding-left: 1.5em; }
+/* Highlighted words stay readable on a dark panel too. */
+.formatted span[style*="background-color"]:not([style*="transparent"]) { color: #1d1b26; border-radius: 3px; box-decoration-break: clone; }
+
+#fmtBar, #fmtMenu {
+  position: fixed; z-index: 20; display: flex; border-radius: 8px; padding: 3px;
+  background: var(--vscode-editorWidget-background, #252526); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0, 0, 0, .35);
+}
+#fmtBar { flex-wrap: wrap; align-items: center; gap: 0; }
+#fmtBar button { min-width: 24px; height: 26px; padding: 0 5px; font-size: 13px; line-height: 1; }
+#fmtBar button[aria-pressed=true] { background: var(--hover); box-shadow: inset 0 -2px 0 var(--accent); }
+#fmtBar .fmtStyleButton { min-width: 88px; text-align: left; font-size: 12px; }
+#fmtBar .fmtStyleButton::after { content: ' ▾'; opacity: .6; }
+.fmtColor span { display: inline-block; padding: 0 1px 1px; border-bottom: 3px solid; border-image: var(--rainbow) 1; }
+.fmtMark mark { background: #ffe14d; color: #1d1b26; border-radius: 3px; padding: 1px 3px; font-size: 12px; }
+#fmtBar .fmtClear { font-style: italic; opacity: .85; }
+#fmtMenu { z-index: 21; flex-direction: column; }
+#fmtMenu .fmtStyle { text-align: left; padding: 4px 12px; font-weight: 650; }
+#fmtMenu .fmtStyle.div { font-weight: 400; font-size: 13px; }
+#fmtMenu .fmtStyle.h1 { font-size: 20px; }
+#fmtMenu .fmtStyle.h2 { font-size: 17px; }
+#fmtMenu .fmtStyle.h3 { font-size: 15px; }
+#fmtMenu .fmtStyle.h4 { font-size: 13px; }
+.fmtSwatches { display: grid; grid-template-columns: repeat(8, 22px); gap: 5px; padding: 3px; }
+.fmtSwatches .swatch { width: 22px; height: 22px; min-width: 0; padding: 0; border-radius: 50%; }
+.fmtSwatches .swatch.none { grid-column: 1 / -1; width: auto; height: 22px; border-radius: 11px; }
+.fmtCustom {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 6px; cursor: pointer; font-size: 12px;
+}
+.fmtCustom:hover { background: rgba(128, 128, 128, .18); }
+.fmtCustom input { width: 26px; height: 20px; padding: 0; border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; background: none; cursor: pointer; }
+.fmtSwatches .swatch.none { padding: 0 8px; font-size: 12px; text-align: left; background: none; }
+.fmtSwatches .swatch.none:hover { transform: none; background: rgba(128, 128, 128, .18); }
+.fmtSwatches .swatch.none::before {
+  content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, .6); background: linear-gradient(135deg, transparent 44%, #e5484d 44% 56%, transparent 56%);
+}
 
 /* Light and dark. VS Code sets its colors inline on <html>, hence !important. */
 :root, :root[data-ui=dark] { color-scheme: dark; }
